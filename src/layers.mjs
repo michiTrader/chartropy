@@ -35,6 +35,7 @@ function indexLayers(layers, ids, indices) {
     }
     layerIds.add(id);
     const ranges = [];
+    const extended = [];
     const points = new Map();
     let previousWidget = -1;
     for (const item of items) {
@@ -43,6 +44,7 @@ function indexLayers(layers, ids, indices) {
       const known = indices.get(item.availableAt ?? item.time);
       const endIndex = spans.has(kind) ? indices.get(item.to) : index;
       if (index === undefined || known === undefined || known < index || endIndex === undefined || endIndex < index ||
+          (item.extend !== undefined && (kind!=='segment' || !['forward','backward','both'].includes(item.extend))) ||
           (item.color !== undefined && !color(item.color)) ||
           (item.alpha !== undefined && (!isPrice(item.alpha) || item.alpha < 0 || item.alpha > 1)) ||
           [item.xOffset,item.endOffset].some(value=>value!==undefined && !isPrice(value)) ||
@@ -60,7 +62,8 @@ function indexLayers(layers, ids, indices) {
               isPrice(level.ask) && level.ask >= 0)) throw new Error(`Footprint inválido en ${id}.`);
       } else if (!isPrice(item.value) || (spans.has(kind) && !isPrice(item.toValue)) ||
           (kind === 'label' && !isText(item.text))) throw new Error(`Valor inválido en ${id}.`);
-      if (spans.has(kind)) ranges.push(mark);
+      if (item.extend) extended.push(mark);
+      else if (spans.has(kind)) ranges.push(mark);
       else if (!widgets.has(kind)) {
         if (!points.has(index)) points.set(index, []);
         points.get(index).push(mark);
@@ -79,7 +82,7 @@ function indexLayers(layers, ids, indices) {
         : {...item, time: item.availableAt});
       [confirmation] = indexLayers([{...layer, pivot: false, items: displaced}], ids, indices);
     }
-    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points, confirmation};
+    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points, confirmation, extended};
   });
 }
 
@@ -113,6 +116,12 @@ export function visibleLayers(recording, first, last, cursor, hidden = new Set()
         const fraction = (cursor - item.index) / (item.endIndex - item.index);
         items.push({...item, endIndex: cursor, toValue: item.value + (item.toValue - item.value) * fraction});
       } else items.push(item);
+    }
+    for (const item of layer.extended ?? []) {
+      if (item.known > cursor) continue;
+      if (item.extend==='forward' && item.index>last+1) continue;
+      if (item.extend==='backward' && item.endIndex<first-1) continue;
+      items.push(item);
     }
     visible.push({...layer, items});
   }

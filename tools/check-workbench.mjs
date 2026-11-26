@@ -72,12 +72,13 @@ try {
   await page("document.querySelector('#draw-zone').click()");
   await click(cx-75,cy+20);await click(cx+45,cy+42);
   await wait("document.querySelector('#layer-toggles').textContent.includes('Tendencia 1')");
-  await page("document.querySelector('#layer-toggles .layer-row:last-child button').click();document.querySelector('#editor-fields button').click()");
   await wait("!document.querySelector('#finish-edit').hidden");
   await pointer('mousePressed',cx-75,cy+20,true);
   await pointer('mouseMoved',cx-55,cy+32,true);
   await pointer('mouseReleased',cx-55,cy+32);
-  await page("document.querySelector('#finish-edit').click();document.querySelector('#undo-zone').click()");
+  await page("document.querySelector('#source').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))");
+  assert.ok(await page("document.querySelector('#finish-edit').hidden"));
+  await page("document.querySelector('#undo-zone').click()");
   assert.ok(await page("document.querySelector('#undo-zone').hidden"));
   const paint=()=>page('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const chartImage=()=>page("document.querySelector('#chart').toDataURL()");
@@ -166,6 +167,55 @@ try {
       }
     }
   }
+  await change('example','price');
+  await page("document.querySelector('#chart').scrollIntoView({block:'center'})");
+  await paint();
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+  const [mx,my,mw,mh]=await page("(()=>{const r=document.querySelector('#chart').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()");
+  await page(`globalThis.cross=[];const chartContext=document.querySelector('#chart').getContext('2d');
+    const dash=chartContext.setLineDash,move=chartContext.moveTo;
+    chartContext.setLineDash=function(args){this.tracking=args[0]===3&&args[1]===4;if(this.tracking) cross=[];dash.call(this,args)};
+    chartContext.moveTo=function(x,y){if(this.tracking) cross.push([x,y]);move.call(this,x,y)};`);
+  const touch=(type,x,y)=>send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y,id:3}]});
+  const firstX=mx+mw*.4,firstY=my+mh*.62;
+  await touch('touchStart',firstX,firstY);await touch('touchEnd');
+  await paint();
+  const initialCross=await page('cross');
+  assert.equal(initialCross.length,2);
+  assert.ok(firstY-my-initialCross[1][1]>=40,'Al tocar, la cruz debe quedar separada del dedo');
+  const dragX=mx+mw*.19,dragY=my+mh*.78;
+  await touch('touchStart',dragX,dragY);
+  await touch('touchMove',dragX+31,dragY-17);
+  await touch('touchEnd');
+  await paint();
+  const movedCross=await page('cross');
+  assert.ok(Math.abs(movedCross[0][0]-initialCross[0][0]-31)<2,'La cruz se mueve por delta, sin saltar al dedo');
+  assert.ok(Math.abs(movedCross[1][1]-initialCross[1][1]+17)<2,'El delta vertical se conserva');
+  assert.match(await page("document.querySelector('#summary-candle').textContent"),/^O .+ H .+ L .+ C /);
+  await page("document.querySelector('[aria-keyshortcuts=C]').click();[...document.querySelectorAll('#tool-options button')].find(b=>b.textContent.includes('Punto')).click()");
+  assert.match(await page("document.querySelector('[aria-keyshortcuts=C]').textContent"),/•/);
+  await page("document.querySelector('[aria-keyshortcuts=H]').click()");
+  assert.equal(await page("document.querySelectorAll('#tool-options button').length"),4);
+  await page("document.querySelector('#tool-options').hidePopover()");
+  await page("document.querySelector('.tool-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+  assert.equal(await page("document.querySelector('.chart-body').dataset.tools"),'floating');
+  assert.ok(await page("document.querySelector('.tool-strip').scrollWidth>document.querySelector('.tool-strip').clientWidth"));
+  await change('toolbar-placement','side');
+  await change('drawing-tool','zigzag-path');
+  await page("document.querySelector('#draw-zone').click()");
+  for (const [dx,dy] of [[.24,.45],[.43,.68],[.66,.39]]) {
+    await touch('touchStart',mx+mw*dx,my+mh*dy);
+    await touch('touchEnd');
+    await paint();
+  }
+  await page("document.querySelector('#finish-edit').click()");
+  assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag manual/);
+  assert.ok(await page("!document.querySelector('#finish-edit').hidden"),'ZigZag conserva los puntos editables al terminar');
+  await touch('touchStart',mx+mw*.72,my+mh*.81);await touch('touchEnd');
+  await paint();
+  assert.ok(await page("document.querySelector('#finish-edit').hidden"));
+  const mobile=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'cursor-touch-390.png'),Buffer.from(mobile.data,'base64'));
   if(process.argv.includes('--gallery')){
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     const names=await page("Array.from(document.querySelector('#catalog').options,o=>o.value).filter(Boolean)");

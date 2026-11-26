@@ -40,6 +40,10 @@ Las capas pueden compartir `group` y `groupName` para exponer un solo indicador 
 
 Un pivote confirmado puede declarar `pivot: true`. Sus puntos guardan la vela del extremo en `time` y la vela de confirmación en `availableAt`. Para un tramo ZigZag, `time` y `to` identifican los extremos y `confirmedFrom` y `availableAt` las dos confirmaciones. El tramo aparece al confirmarse el segundo pivote. ChartTropy usa por defecto la ubicación de confirmación. La vista del extremo cambia la posición del dibujo después de confirmarse, conservando la disponibilidad original y los mismos datos de entrada.
 
+Los segmentos aceptan `extend: 'forward' | 'backward' | 'both'` para extender sus extremos hasta el borde visible. Sin ese campo, el segmento termina en sus anclas. `cross: true` añade una vertical por el ancla inicial. Una polilínea manual se representa mediante varios segmentos de la misma capa.
+
+El motor expone `chart.setCursor({mode, touch, movement, speed, lift, snap})` y `chart.setPriceAxis({width, gap})`. `width: 0` usa el ancho calculado a partir de las etiquetas. `gap` añade espacio exterior al eje, separado de los márgenes internos del gráfico. Ambos objetos también se pueden pasar como `cursor` y `priceAxis` al constructor.
+
 ## Flujos
 
 `LiveRecording.apply(packet)` empieza con `{"type":"snapshot","sequence":1,"recording":{…}}`. Sigue con `{"type":"delta","sequence":2,"candles":[…]}`. Un delta puede reemplazar la última vela, añadir otras o hacer las dos cosas. Campos opcionales `events`, `layers` e `indicatorReadouts` reemplazan la colección correspondiente. Los mensajes duplicados se ignoran. Si falta una secuencia, el cliente espera una instantánea.

@@ -1,7 +1,20 @@
+import {positionToolbar} from '../src/toolbar-position.mjs';
+
 const id = name => document.getElementById(name);
 
 export function drawingTools(chart, {choose, cancel}) {
   const rail = id('tools-rail');
+  const strip=document.createElement('div');
+  strip.className='tool-strip';
+  const menu=id('tool-options');
+  const handle=document.createElement('button');
+  handle.type='button';handle.className='tool-grip';handle.textContent='⠿';
+  handle.title='Arrastrar barra · Flechas para mover';
+  handle.setAttribute('aria-label','Mover barra de herramientas');
+  rail.append(handle,strip);
+  const placement=id('toolbar-placement');
+  const place=positionToolbar(rail,rail.parentElement,handle,value=>{placement.value=value;});
+  placement.onchange=()=>place(placement.value);
   const board = id('whiteboard');
   const context = board.getContext('2d');
   const strokes = [];
@@ -61,11 +74,12 @@ export function drawingTools(chart, {choose, cancel}) {
     const button=document.createElement('button');
     button.type='button'; button.textContent=glyph;
     button.dataset.hint=label+' ('+key.toUpperCase()+')';
+    button.title=button.dataset.hint;
     button.setAttribute('aria-label',label);
     button.setAttribute('aria-keyshortcuts',key.toUpperCase());
     button.onclick=()=>run(button);
     actions.set(key,button);
-    rail.append(button);
+    strip.append(button);
     return button;
   }
 
@@ -79,18 +93,41 @@ export function drawingTools(chart, {choose, cancel}) {
     syncBoard();
   }
 
-  add('✛','Cambiar cursor','c',button=>{
-    cancel();
-    const modes=['free','snap','off'];
-    chart.crosshair=modes[(modes.indexOf(chart.crosshair)+1)%modes.length];
-    const label={free:'Cruz libre',snap:'Cruz ajustada al cierre',off:'Cursor de desplazamiento'}[chart.crosshair];
-    button.dataset.hint=label+' (C para cambiar)';
-    chart.schedule();
-  });
+  function options(button, entries) {
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    menu.replaceChildren();
+    for (const [glyph,label,run] of entries) {
+      const option=document.createElement('button');
+      option.type='button';
+      option.textContent=glyph+'   '+label;
+      option.onclick=()=>{menu.hidePopover();run();};
+      menu.append(option);
+    }
+    menu.showPopover();
+    const rect=button.getBoundingClientRect();
+    menu.style.left=Math.max(4,Math.min(rect.left,innerWidth-menu.offsetWidth-4))+'px';
+    menu.style.top=(rect.bottom+menu.offsetHeight+6<innerHeight ? rect.bottom+4 : Math.max(4,rect.top-menu.offsetHeight-4))+'px';
+    menu.firstElementChild?.focus({preventScroll:true});
+  }
+  const modes=[
+    ['✛','Cruz','free'],['•','Punto','dot'],['➤','Flecha','arrow'],
+    ['✋','Mano · desplazar gráfico','off'],['⌫','Borrador de dibujos','erase']
+  ];
+  const cursor=add('✛','Cursores','c',button=>options(button,modes.map(([icon,label,mode])=>[icon,label,()=>{
+    off();cancel();chart.setCursor({mode});syncCursor();button.focus();
+  }])));
+  cursor.setAttribute('aria-haspopup','true');
+  function syncCursor() {
+    const [glyph,label]=modes.find(mode=>mode[2]===chart.crosshair) ?? modes[0];
+    cursor.textContent=glyph;
+    cursor.title=cursor.dataset.hint='Cursor · '+label+' (C)';
+    cursor.setAttribute('aria-label','Cursor · '+label);
+  }
+  syncCursor();
   function setMagnet(mode) {
     const label={off:'Imán apagado',soft:'Imán por cercanía',strong:'Imán a OHLC'}[mode];
     chart.magnet=mode;
-    magnet.dataset.hint=label+' (M para cambiar)';
+    magnet.title=magnet.dataset.hint=label+' (M para cambiar)';
     magnet.setAttribute('aria-label',label);
     magnet.setAttribute('aria-pressed',String(mode!=='off'));
     id('magnet-mode').value=mode;
@@ -101,10 +138,28 @@ export function drawingTools(chart, {choose, cancel}) {
   });
   setMagnet(chart.magnet);
   id('magnet-mode').onchange=event=>setMagnet(event.target.value);
-  for (const [glyph,label,key,tool] of [
-    ['╱','Tendencia','t','segment'],['─','Horizontal','h','horizontal'],['│','Vertical','v','vertical'],
-    ['□','Zona','r','rect'],['↗','Flecha','a','arrowline'],['≋','Fibonacci','f','fib'],['Aa','Texto','n','label']
-  ]) add(glyph,label,key,()=>{off();choose(tool);}).dataset.tool=tool;
+  const families=[
+    ['t','Tendencia',[['╱','Tendencia','segment'],['⤢','Rayo de tendencia','ray'],
+      ['↔','Línea extendida','extended'],['Δ','Línea de información','info-line'],
+      ['∠','Ángulo de tendencia','trend-angle'],['⌁','ZigZag manual','zigzag-path']]],
+    ['h','Horizontales',[['─','Horizontal completa','horizontal'],['⊢','Rayo horizontal derecho','horizontal-ray'],
+      ['⊣','Rayo horizontal izquierdo','horizontal-left'],['⎯','Segmento horizontal','horizontal-segment']]],
+    ['v','Guías',[['│','Vertical','vertical'],['┼','Línea cruzada','crossline']]],
+    ['r','Zona',[['□','Zona','rect']]], ['a','Flecha',[['↗','Flecha','arrowline']]],
+    ['f','Fibonacci',[['≋','Fibonacci','fib']]], ['n','Texto',[['Aa','Texto','label']]]
+  ];
+  for (const [key,label,tools] of families) {
+    const select=tool=>{off();choose(tool);};
+    const button=add(tools[0][0],label,key,anchor=>{
+      if (tools.length===1) select(tools[0][2]);
+      else options(anchor,tools.map(([glyph,name,tool])=>[glyph,name,()=>select(tool)]));
+    });
+    button.dataset.tools=tools.map(tool=>tool[2]).join(' ');
+    if (tools.length>1) {
+      button.classList.add('tool-family');
+      button.setAttribute('aria-haspopup','true');
+    }
+  }
   const pencil=add('✎','Pizarra libre','p',button=>{
     const activate=board.dataset.active!=='true';
     cancel();
@@ -122,7 +177,15 @@ export function drawingTools(chart, {choose, cancel}) {
     const action=actions.get(event.key.toLowerCase());
     if (action && !rail.closest('[hidden]')) { event.preventDefault(); action.click(); }
   });
-  return {reset(){strokes.length=0;off();},off,redraw,activate(tool) {
-    for (const button of rail.querySelectorAll('[data-tool]')) button.setAttribute('aria-pressed',String(button.dataset.tool===tool));
+  return {reset(){strokes.length=0;off();},off,redraw,syncCursor,activate(tool) {
+    for (const button of strip.querySelectorAll('[data-tools]')) {
+      const active=button.dataset.tools.split(' ').includes(tool);
+      button.setAttribute('aria-pressed',String(active));
+      if (!active) continue;
+      const family=families.find(([key])=>key.toUpperCase()===button.getAttribute('aria-keyshortcuts'));
+      const [glyph,label]=family[2].find(([, ,value])=>value===tool);
+      button.textContent=glyph;
+      button.title=label+' · '+family[1]+' ('+family[0].toUpperCase()+')';
+    }
   }};
 }

@@ -29,6 +29,12 @@ const chart = new CandleChart(controls.chart, {
   },
   onHover: inspectBar,
   onConfigure(id) { if (id && !state.drawing && !state.justDrew) openEditor(id); },
+  onDeselectDrawing:()=>setDrawing(false),
+  onErase(id) {
+    state.zones=state.zones.filter(layer=>layer.id!==id);
+    setDrawing(false);
+    showDrawings();
+  },
   onPaint(elapsed) {
     toolsRail.redraw();
     paintTimes.push(elapsed);
@@ -52,22 +58,8 @@ const toolsRail = drawingTools(chart, {
 const openEditor = chartEditor(chart, {
   pivotPlacementChanged:syncPivotWarning,
   recording: () => state.recording,
-  editDrawing(id) {
-    const layer = state.zones.find(l=>l.id===id);
-    if (!layer) return;
-    setDrawing(false, 'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.');
-    const anchors = layer.anchors.map(p=>({...p}));
-    chart.editHandles = {id,anchors,preview(key, anchor) {
-      const draft=anchors.map((point,i)=>i===key ? anchor : point);
-      return drawingPreview(layer.manualTool,draft,layer.items[0].text,{...layer,...chart.layerStyles.get(id)});
-    },move(key,anchor) {
-      anchors[key] = anchor;
-      Object.assign(layer, drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.items[0].text));
-      layer.anchors = [...anchors]; showDrawings();
-    }};
-    element('finish-edit').hidden=false;
-    chart.schedule();
-  },
+  editDrawing,
+  syncCursor:()=>toolsRail.syncCursor(),
   presetValue: () => state.preset,
   canCompute: () => state.catalogCase && document.querySelector('meta[name="chartropy-compute"]'),
   async compute(inputs) {
@@ -96,6 +88,28 @@ const openEditor = chartEditor(chart, {
     refreshStudies(base);
   }
 });
+
+function editDrawing(id) {
+    const layer = state.zones.find(l=>l.id===id);
+    if (!layer) return;
+    setDrawing(false, 'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.');
+    const anchors = layer.anchors.map(p=>({...p}));
+    chart.editHandles = {id,anchors,preview(key, anchor) {
+      const draft=moveAnchors(layer.manualTool,anchors,key,anchor);
+      return drawingPreview(layer.manualTool,draft,layer.items[0].text,{...layer,...chart.layerStyles.get(id)});
+    },move(key,anchor) {
+      anchors.splice(0,anchors.length,...moveAnchors(layer.manualTool,anchors,key,anchor));
+      Object.assign(layer, drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.items[0].text));
+      layer.anchors = [...anchors]; showDrawings();
+    }};
+    element('finish-edit').hidden=false;
+    chart.schedule();
+}
+
+function moveAnchors(tool, anchors, key, anchor) {
+  const points=anchors.map((point,i)=>i===key ? anchor : point);
+  return tool==='horizontal-segment' ? points.map(point=>({...point,value:points[0].value})) : points;
+}
 
 function put(id, value) { controls[id].textContent = value; }
 
@@ -135,16 +149,28 @@ function showDrawings() {
   selectBar(state.selected);
 }
 
-function needsTwoPoints(tool) { return ['rect','segment','arrowline','fib'].includes(tool); }
+function needsTwoPoints(tool) {
+  return ['rect','segment','arrowline','fib','horizontal-segment','ray','extended','info-line','trend-angle'].includes(tool);
+}
 
 function addDrawingPoint(anchor) {
   if (!state.drawing || !anchor) return;
-  state.drawing.push(anchor);
   const tool = element('drawing-tool').value;
+  if (tool==='horizontal-segment' && state.drawing.length) anchor={...anchor,value:state.drawing[0].value};
+  state.drawing.push(anchor);
+  if (tool==='zigzag-path') {
+    element('finish-edit').hidden=state.drawing.length<2;
+    return;
+  }
   if (state.drawing.length === 1 && needsTwoPoints(tool)) {
     element('drawing-status').textContent = 'Marca el segundo punto.';
     return;
   }
+  commitDrawing();
+}
+
+function commitDrawing() {
+  const tool = element('drawing-tool').value;
   const anchors = state.drawing;
   const shape = drawingGeometry(tool, anchors, state.recording.times[state.cursor], element('drawing-text').value.trim() || 'Nota');
   const name = element('drawing-tool').selectedOptions[0].textContent;
@@ -153,18 +179,38 @@ function addDrawingPoint(anchor) {
   state.zones.push({...shape, id, anchors, manualTool:tool, name:name+' '+state.drawingSerial,
     color:'#93a9d0', autoscale:false, opacity:shape.kind === 'rect' ? .2 : .95});
   state.justDrew = true; setTimeout(() => {state.justDrew = false;},450);
-  setDrawing(false); showDrawings();
+  setDrawing(false);
+  showDrawings();
+  editDrawing(id);
 }
 
 function drawingGeometry(tool, anchors, known, text) {
+  if (tool==='zigzag-path') {
+    return {kind:'segment',items:anchors.slice(1).flatMap((point,index)=>
+      drawingGeometry('segment',[anchors[index],point],known,text).items)};
+  }
   const reverse = anchors.length === 2 && (anchors[0].time > anchors[1].time ||
     (anchors[0].time===anchors[1].time && anchors[0].xOffset>anchors[1].xOffset));
   const [a, b = a] = [...anchors].sort((p, q) => p.time - q.time || (p.xOffset ?? 0) - (q.xOffset ?? 0));
   const availableAt = Math.max(known,b.time);
   const item = {...a, to:b.time, toValue:b.value, endOffset:b.xOffset, availableAt, reverse};
   let kind = tool, items = [item];
-  if (tool === 'horizontal') {
-    kind = 'segment'; items = [{...item, time:state.recording.times[0], to:state.recording.times.at(-1),xOffset:0,endOffset:0}];
+  if (['horizontal','horizontal-ray','horizontal-left','horizontal-segment','crossline'].includes(tool)) {
+    kind='segment';
+    item.value=item.toValue=anchors[0].value;
+    if (tool!=='horizontal-segment') {
+      item.extend=tool==='horizontal-ray' ? 'forward' : tool==='horizontal-left' ? 'backward' : 'both';
+    }
+    if (tool==='crossline') item.cross=true;
+  } else if (['extended','ray','info-line','trend-angle'].includes(tool)) {
+    kind='segment';
+    if (tool==='extended') item.extend='both';
+    if (tool==='ray') item.extend=reverse ? 'backward' : 'forward';
+    if (tool==='info-line') {
+      const delta=anchors.at(-1).value-anchors[0].value;
+      item.note='Δ '+state.price.format(delta)+' · '+Math.round((b.time-a.time)/60000)+' min';
+    }
+    if (tool==='trend-angle') item.angle=true;
   } else if (tool === 'label') item.text = text;
   else if (tool === 'fib') {
     kind = 'segment';
@@ -189,7 +235,7 @@ function drawingPreview(tool, anchors, text, style = {color:'#a8bdde', width:1.6
 
 function compactPrices({open, high, low, close}) {
   const {price} = state;
-  return `A ${price.format(open)} · Máx ${price.format(high)} · Mín ${price.format(low)} · C ${price.format(close)}`;
+  return `O ${price.format(open)}  H ${price.format(high)}  L ${price.format(low)}  C ${price.format(close)}`;
 }
 
 function readouts(index) {
@@ -220,7 +266,7 @@ function inspectBar(point) {
     return;
   }
   updateSummary(point.index);
-  tooltip.hidden = !element('show-tooltip').checked;
+  tooltip.hidden = !element('show-tooltip').checked || Boolean(point.touch && chart.cursorOptions.touch==='relative');
   if (tooltip.hidden) return;
   const layerInfo = point.layers.slice(0, 4).map(layer => {
     if (layer.value != null) return `${layer.name} ${state.price.format(layer.value)}`;
@@ -246,12 +292,13 @@ function selectBar(index) {
   updateSummary(index);
   chart.setSelection(index);
   put('selected-time', `${date.format(time)} UTC`);
-  const prices = candle ? {Apertura: candle.open, Máximo: candle.high, Mínimo: candle.low, Cierre: candle.close} : {};
+  const prices = candle ? {O: candle.open, H: candle.high, L: candle.low, C: candle.close} : {};
   controls.ohlc.replaceChildren(...Object.entries(prices).map(([label, price]) => {
     const row = document.createElement('div');
     const title = document.createElement('dt');
     const value = document.createElement('dd');
     title.textContent = label;
+    title.title = {O:'Open',H:'High',L:'Low',C:'Close'}[label];
     value.textContent = state.price.format(price);
     row.append(title, value);
     return row;
@@ -367,7 +414,7 @@ function setMode(mode) {
   }
   if (state.zones.length) showDrawings();
   setDrawing(false);
-  element('draw-zone').hidden = mode === 'feed';
+  element('draw-zone').disabled = mode === 'feed';
   element('undo-zone').hidden = mode === 'feed' || !state.zones.length;
   buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
   controls.transport.hidden = mode === 'history';
@@ -561,15 +608,31 @@ element('workspace-width').oninput=event=>document.querySelector('.workspace').s
 controls.navigation.addEventListener('change', () => chart.setNavigation(controls.navigation.value));
 element('draw-zone').addEventListener('click', () => {
   if (state.drawing) setDrawing(false);
-  else setDrawing(true, ['horizontal','vertical','label'].includes(element('drawing-tool').value) ? 'Marca un punto en el gráfico.' : 'Marca dos puntos en el gráfico.');
+  else {
+    const tool=element('drawing-tool').value;
+    setDrawing(true,tool==='zigzag-path' ? 'Marca los vértices y pulsa Terminar o Enter.'
+      : needsTwoPoints(tool) ? 'Marca dos puntos en el gráfico.' : 'Marca un punto en el gráfico.');
+    controls.chart.focus({preventScroll:true});
+  }
 });
 element('undo-zone').addEventListener('click', () => {
   setDrawing(false);
   state.zones.pop();
   showDrawings();
 });
-element('finish-edit').onclick=()=>setDrawing(false);
-document.addEventListener('keydown', event=>{if(event.key==='Escape' && (state.drawing || chart.editHandles)) setDrawing(false);});
+element('finish-edit').onclick=()=>{
+  if (state.drawing?.length>=2 && element('drawing-tool').value==='zigzag-path') commitDrawing();
+  else setDrawing(false);
+};
+document.addEventListener('keydown', event=>{
+  if (event.key==='Escape' && (state.drawing || chart.editHandles)) setDrawing(false);
+  if (event.key==='Tab' && chart.editHandles && event.target===controls.chart) setDrawing(false);
+  if (event.key==='Enter' && event.target===controls.chart && state.drawing?.length>=2 &&
+      element('drawing-tool').value==='zigzag-path') { event.preventDefault(); commitDrawing(); }
+});
+document.addEventListener('pointerdown',event=>{
+  if (chart.editHandles && event.target!==controls.chart && !event.target.closest('#finish-edit, dialog')) setDrawing(false);
+});
 element('right-margin-mode').addEventListener('change', event => chart.setRightMarginMode(event.target.value));
 element('show-summary').addEventListener('change', event => {
   element('chart-summary').hidden = !event.target.checked;

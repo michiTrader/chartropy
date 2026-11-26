@@ -5,7 +5,7 @@ export const palettes = {
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
-export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, editDrawing, pivotPlacementChanged}) {
+export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, editDrawing, pivotPlacementChanged, syncCursor}) {
   const dialog = byId('editor'), fields = byId('editor-fields');
   let palette = 'Grafito';
   function applyPalette(name) {
@@ -45,7 +45,17 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
         field(label, 'color', chart.colors[key], value => {document.documentElement.style.setProperty('--' + key, value); chart.refreshTheme();});
       }
-      select('Cruz del cursor', [['free','Libre'],['snap','Ajustar al cierre'],['off','Oculta']], chart.crosshair, value => {chart.crosshair=value; chart.schedule();});
+      select('Tipo de cursor',[['free','Cruz'],['dot','Punto'],['arrow','Flecha'],['off','Mano'],['erase','Borrador']],
+        chart.crosshair==='snap' ? 'free' : chart.crosshair,value=>{chart.setCursor({mode:value});syncCursor();});
+      select('Arrastre táctil',[['relative','Cursor relativo'],['direct','Cursor bajo el dedo'],['pan','Desplazar el gráfico']],
+        chart.cursorOptions.touch,value=>chart.setCursor({touch:value}));
+      select('Movimiento táctil',[['both','Ambos ejes'],['x','Solo horizontal'],['y','Solo vertical']],
+        chart.cursorOptions.movement,value=>chart.setCursor({movement:value}));
+      field('Sensibilidad táctil','number',chart.cursorOptions.speed,value=>chart.setCursor({speed:value}),{min:.25,max:3,step:.05,required:true});
+      field('Separación inicial del dedo (px)','number',chart.cursorOptions.lift,value=>chart.setCursor({lift:value}),{min:16,max:100,required:true});
+      field('Ajustar cursor al cierre','checkbox',chart.cursorOptions.snap,value=>chart.setCursor({snap:value}));
+      field('Ancho mínimo del eje de precio (0 = automático)','number',chart.priceAxis.width,value=>chart.setPriceAxis({width:value}),{min:0,max:160,required:true});
+      field('Espacio a la derecha del eje (px)','number',chart.priceAxis.gap,value=>chart.setPriceAxis({gap:value}),{min:0,max:40,required:true});
       field('Color de la cruz', 'color', chart.cursorColor || chart.colors.muted, value => {chart.cursorColor=value; chart.schedule();});
       field('Etiquetas de precio', 'checkbox', chart.priceTag, value => {chart.priceTag=value; chart.schedule();});
       select('Colores de indicadores',[['theme','Paleta del gráfico'],['source','Originales de TradeTropy']],chart.colors.neutralIndicators?'theme':'source',value=>{chart.colors.neutralIndicators=value==='theme';chart.schedule();});

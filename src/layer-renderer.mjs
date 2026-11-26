@@ -23,7 +23,22 @@ export function layerBounds(layers) {
   return [low, high];
 }
 
-export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, labelBoxes}) {
+export function segmentPixels(item, {x,y,cursor,left,right}) {
+  const end = Math.min(item.endIndex,cursor);
+  const fraction = item.endIndex===item.index ? 1 : (end-item.index)/(item.endIndex-item.index);
+  const ax=x(item.index+(item.xOffset ?? 0));
+  const ay=y(item.value);
+  const bx=x(end+(end===item.endIndex ? item.endOffset ?? 0 : 0));
+  const by=y(item.value+(item.toValue-item.value)*fraction);
+  if (!item.extend || (ax===bx && ay!==by)) return [ax,ay,bx,by];
+  const start=item.extend==='both' || item.extend==='backward' ? left : ax;
+  const finish=item.extend==='both' || item.extend==='forward' ? right : bx;
+  if (start>finish) return null;
+  const slope=ax===bx ? 0 : (by-ay)/(bx-ax);
+  return [start,ay+(start-ax)*slope,finish,ay+(finish-ax)*slope];
+}
+
+export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, left, right, labelBoxes}) {
   const {items, kind, opacity, baseline} = layer;
   if (!items.length) return;
   // Keep liquidity colormaps intact. Map the producer's directional palette to the chart theme.
@@ -81,11 +96,18 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, 
           break;
         case 'arrowline':
         case 'segment': {
-          const end = Math.min(item.endIndex, cursor);
-          const fraction = item.endIndex === item.index ? 1 : (end - item.index) / (item.endIndex - item.index);
-          ctx.beginPath(); ctx.moveTo(cx, cy);
-          const ex = x(end + (end === item.endIndex ? item.endOffset ?? 0 : 0)), ey = y(item.value + (item.toValue - item.value) * fraction);
-          ctx.lineTo(ex, ey); ctx.stroke();
+          const line=segmentPixels(item,{x,y,cursor,left,right});
+          if (!line) break;
+          const [sx,sy,ex,ey]=line;
+          ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.stroke();
+          if (item.cross) {
+            ctx.beginPath();ctx.moveTo(cx,top);ctx.lineTo(cx,bottom);ctx.stroke();
+          }
+          if (item.note || item.angle) {
+            const text=item.angle ? Math.round(Math.atan2(sy-ey,ex-sx)*180/Math.PI)+'°' : item.note;
+            ctx.textAlign='left';ctx.font='11px system-ui';
+            ctx.fillText(text,(sx+ex)/2+4,(sy+ey)/2-9);
+          }
           if (kind === 'arrowline') {
             const reverse = item.reverse === true;
             const angle = Math.atan2(ey - cy, ex - cx) + (reverse ? Math.PI : 0);

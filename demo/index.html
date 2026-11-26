@@ -52,16 +52,15 @@
             <button type="button" id="zoom-out" aria-label="Alejar gráfico">−</button>
             <button type="button" id="zoom-in" aria-label="Ampliar gráfico">+</button>
             <button type="button" id="latest">Última vela</button>
-            <label class="drawing-picker">Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
+            <label class="drawing-picker" hidden>Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal completa</option><option value="horizontal-segment">Segmento horizontal</option><option value="horizontal-ray">Rayo horizontal derecho</option><option value="horizontal-left">Rayo horizontal izquierdo</option><option value="ray">Rayo de tendencia</option><option value="extended">Línea extendida</option><option value="crossline">Línea cruzada</option><option value="info-line">Línea de información</option><option value="trend-angle">Ángulo de tendencia</option><option value="zigzag-path">ZigZag manual</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
             <input id="drawing-text" aria-label="Texto de la etiqueta" value="Nota" maxlength="80" hidden>
-            <button type="button" id="draw-zone" aria-pressed="false">Dibujar</button>
-            <button type="button" id="undo-zone" hidden>Deshacer dibujo</button>
-            <button type="button" id="finish-edit" hidden>Terminar</button>
+            <button type="button" id="draw-zone" aria-pressed="false" hidden>Dibujar</button>
+
           </div>
         </div>
-        <p id="drawing-status" class="source" aria-live="polite" hidden></p>
-        <div class="chart-body">
+        <div class="chart-body" data-tools="side">
           <nav id="tools-rail" class="tools-rail" aria-label="Herramientas del gráfico"></nav>
+          <div id="tool-options" class="tool-options" popover="auto"></div>
           <div class="chart-stage">
           <canvas id="chart" tabindex="0" aria-label="Gráfico de velas. Usa las flechas para mover la vista y más o menos para cambiar el zoom." aria-describedby="selected-time">Velas y eventos de la grabación.</canvas>
           <canvas id="whiteboard" aria-label="Pizarra de dibujo libre" hidden></canvas>
@@ -74,6 +73,11 @@
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
           </div>
+        </div>
+        <div class="drawing-actions">
+          <p id="drawing-status" class="source" aria-live="polite" hidden></p>
+          <button type="button" id="finish-edit" hidden>Terminar</button>
+          <button type="button" id="undo-zone" hidden>Deshacer dibujo</button>
         </div>
         <p id="pivot-warning" class="pivot-warning" hidden>Los pivotes se colocan en la vela del extremo después de confirmarse.</p>
         <div id="orderflow-key" class="flow-key" hidden></div>
@@ -93,6 +97,7 @@
               <summary>Configuración</summary>
               <div class="settings-panel">
                 <button type="button" id="appearance">Apariencia y cursor</button>
+                <label>Barra de herramientas <select id="toolbar-placement"><option value="side">Acoplada</option><option value="above">Arriba</option><option value="floating">Flotante</option></select></label>
                 <label>Imán de dibujo <select id="magnet-mode"><option value="off">Apagado</option><option value="soft">Por cercanía</option><option value="strong">Apertura, máximo, mínimo o cierre</option></select></label>
                 <button type="button" id="reset-scales" title="Arrastra sobre cualquiera de los ejes para escalar">Restablecer escalas</button>
                 <label id="workspace-settings">Ancho del panel lateral <input id="workspace-width" type="range" min="22" max="45" value="27"></label>
