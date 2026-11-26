@@ -3,7 +3,7 @@ import {LiveRecording} from '../src/live.mjs';
 // A partial bar can carry OHLC immediately. Its final studies and events appear only at close.
 export function closedOverlays(recording, index) {
   const time = recording.times[index];
-  const layers = recording.layers.map(({points,ranges,rangeEnds,items,...style}) => ({...style,
+  const layers = recording.layers.map(({points,ranges,rangeEnds,confirmation,items,...style}) => ({...style,
     items:items.filter(item=>(item.availableAt ?? item.time)<=time).map(item=>{
       if (!(item.to > time)) return item;
       const ratio = (time - item.time)/(item.to - item.time);

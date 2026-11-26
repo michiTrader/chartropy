@@ -5,7 +5,7 @@ export const palettes = {
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
-export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, editDrawing}) {
+export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, editDrawing, pivotPlacementChanged}) {
   const dialog = byId('editor'), fields = byId('editor-fields');
   let palette = 'Grafito';
   function applyPalette(name) {
@@ -39,7 +39,7 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     fields.replaceChildren();
     const rec = recording();
     const layer = rec.layers.find(l => l.id === id);
-    byId('editor-title').textContent = layer ? layer.name : 'Apariencia del gráfico';
+    byId('editor-title').textContent = layer ? layer.groupName ?? layer.name : 'Apariencia del gráfico';
     if (!layer) {
       select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
@@ -59,7 +59,7 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
         const move = document.createElement('button'); move.textContent='Mover puntos en el gráfico';
         move.onclick=()=>{dialog.close();editDrawing(id);}; fields.append(move);
       }
-      if (layer.study) {
+      if (layer.study && !(layer.study==='RSI' && canCompute())) {
         field('Período', 'number', layer.period, value => replaceStudy(id, value, layer.sumPeriod ?? 25), {min:1,max:500,required:true});
         if (layer.study === 'MassIndex') field('Ventana de suma','number',layer.sumPeriod ?? 25, value => replaceStudy(id, recording().layers.find(l=>l.id===id).period,value),{min:1,max:500,required:true});
       } else if (canCompute() && Object.keys(rec.inputs || {}).length) {
@@ -84,6 +84,33 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       }
       field(layer.kind === 'footprint' ? 'Ask · compras' : 'Color', 'color', style.tint || style.color || (layer.kind === 'footprint' ? chart.colors.up : chart.colors.signal), value => update({tint:value}));
       field('Opacidad', 'range',style.opacity,value=>update({opacity:value}),{min:0,max:1,step:.05});
+      if (layer.kind==='scatter') field('Tamaño del marcador (px)','number',style.pointSize ?? 6,value=>update({pointSize:value}),{min:2,max:20,step:1,required:true});
+      if(layer.pivot) {
+        const group=layer.group ?? layer.id;
+        select('Ubicación del pivote',[['confirmation','Vela de confirmación'],['origin','Vela del extremo · visual']],
+          chart.pivotPlacements.get(group) ?? 'confirmation',value=>{
+            chart.pivotPlacements.set(group,value); chart.schedule(); pivotPlacementChanged(); open(id);
+          });
+        if (chart.pivotPlacements.get(group)==='origin') {
+          const note=document.createElement('p');
+          note.className='pivot-warning';
+          note.textContent='El marcador se dibuja en una vela pasada después de la confirmación. En histórico, su posición puede dar la impresión de que la señal estaba disponible antes.';
+          fields.append(note);
+        }
+      }
+      if (layer.group) for (const member of rec.layers.filter(other=>other.group===layer.group && other.id!==id)) {
+        const sub={...member,...chart.layerStyles.get(member.id)};
+        const patch=value=>chart.setLayerStyle(member.id,value);
+        field('Mostrar '+member.name,'checkbox',!chart.hiddenLayers.has(member.id),on=>chart.setLayerVisible(member.id,on));
+        if (Number.isFinite(member.referenceValue)) {
+          const limits=layer.group==='RSI'?{min:0,max:100}:{};
+          field('Nivel '+member.name,'number',sub.referenceValue,value=>patch({referenceValue:value}),
+            {...limits,step:'any',required:true});
+          select('Trazo '+member.name,[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],sub.dash ?? 'dashed',value=>patch({dash:value}));
+        }
+        if (member.kind==='scatter') field('Tamaño · '+member.name,'number',sub.pointSize ?? 6,value=>patch({pointSize:value}),{min:2,max:20,step:1,required:true});
+        field('Color · '+member.name,'color',sub.tint || sub.color || chart.colors.signal,value=>patch({tint:value}));
+      }
       if (['line','step','segment','arrowline','vertical'].includes(layer.kind)) {
         field('Grosor (px)','number',style.width ?? 1.4,value=>update({width:value}),{min:.5,max:8,step:.1,required:true});
         select('Trazo',[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],style.dash ?? 'solid',value=>update({dash:value}));

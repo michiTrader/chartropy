@@ -5,7 +5,23 @@ function floatingWindow(layer, content, bounds) {
   const handle = document.createElement('header');
   frame.className = 'chart-window';
   handle.textContent = layer.name;
-  frame.append(handle, content);
+  const resize=document.createElement('button');
+  resize.className='window-resize';
+  resize.type='button';resize.textContent='↘';
+  resize.title='Cambiar tamaño · También con las flechas';
+  resize.setAttribute('aria-label','Cambiar tamaño de '+layer.name);
+  frame.append(handle, content, resize);
+  const clamp=(value,min,max)=>Math.min(Math.max(value,min),Math.max(min,max));
+  const place=(x,y)=>{
+    Object.assign(frame.style,{right:'auto',bottom:'auto',
+      left:clamp(x,0,bounds.clientWidth-frame.offsetWidth)+'px',
+      top:clamp(y,0,bounds.clientHeight-frame.offsetHeight)+'px'});
+  };
+  const size=(width,height)=>{
+    Object.assign(frame.style,{maxWidth:'none',
+      width:clamp(width,100,bounds.clientWidth-frame.offsetLeft)+'px',
+      height:clamp(height,55,bounds.clientHeight-frame.offsetTop)+'px'});
+  };
   let origin;
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
@@ -14,24 +30,51 @@ function floatingWindow(layer, content, bounds) {
   });
   handle.addEventListener('pointermove', event => {
     if (!origin) return;
-    frame.style.left = `${Math.max(0, Math.min(event.clientX - origin.x, bounds.clientWidth - frame.offsetWidth))}px`;
-    frame.style.top = `${Math.max(0, Math.min(event.clientY - origin.y, bounds.clientHeight - frame.offsetHeight))}px`;
-    frame.style.right = 'auto';
-    frame.style.bottom = 'auto';
+    place(event.clientX-origin.x,event.clientY-origin.y);
   });
   handle.addEventListener('lostpointercapture', () => { origin = undefined; });
-  return frame;
+  let start;
+  resize.onpointerdown=event=>{
+    if (event.button!==0) return;
+    place(frame.offsetLeft,frame.offsetTop);
+    start={x:event.clientX,y:event.clientY,width:frame.offsetWidth,height:frame.offsetHeight};
+    resize.setPointerCapture(event.pointerId);
+  };
+  resize.onpointermove=event=>{
+    if (start) size(start.width+event.clientX-start.x,start.height+event.clientY-start.y);
+  };
+  resize.onlostpointercapture=()=>{start=null;};
+  resize.onkeydown=event=>{
+    const deltas={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]};
+    if (!deltas[event.key]) return;
+    event.preventDefault();
+    place(frame.offsetLeft,frame.offsetTop);
+    size(frame.offsetWidth+deltas[event.key][0],frame.offsetHeight+deltas[event.key][1]);
+  };
+  const observer=new ResizeObserver(()=>{
+    if (!frame.isConnected) { observer.disconnect(); return; }
+    if (!frame.hidden && frame.style.left) {
+      place(frame.offsetLeft,frame.offsetTop);
+      if (frame.style.width) size(frame.offsetWidth,frame.offsetHeight);
+    }
+  });
+  observer.observe(bounds);
+  return {frame, observer};
 }
 
 export function chartWidgets(containers, recording, onAction) {
   const controls = [];
+  containers.floating.resizeObservers?.forEach(observer=>observer.disconnect());
+  containers.floating.resizeObservers=[];
   Object.values(containers).forEach(container => container.replaceChildren());
   for (const layer of recording.layers) {
     if (!['table', 'button'].includes(layer.kind)) continue;
     const element = document.createElement(layer.kind === 'table' ? 'section' : 'button');
     element.className = 'chart-widget';
     const container = containers[layer.placement];
-    const frame = layer.placement === 'floating' ? floatingWindow(layer, element, container) : element;
+    const floating = layer.placement === 'floating' ? floatingWindow(layer,element,container) : null;
+    if (floating) container.resizeObservers.push(floating.observer);
+    const frame = floating?.frame ?? element;
     container.append(frame);
     let previous;
     if (layer.kind === 'button') {

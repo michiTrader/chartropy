@@ -16,11 +16,28 @@ function average(values, period, exponential = false) {
   });
 }
 
+function wilderRsi(source, period) {
+  let gains=0, losses=0;
+  return source.map((value,index)=>{
+    if (!index) return NaN;
+    const change=value-source[index-1];
+    const up=Math.max(0,change), down=Math.max(0,-change);
+    if (index<=period) {
+      gains+=up/period; losses+=down/period;
+      return NaN;
+    }
+    gains=(gains*(period-1)+up)/period;
+    losses=(losses*(period-1)+down)/period;
+    return losses>0 ? 100-100/(1+gains/losses) : 100;
+  });
+}
+
 export function studyValues(study, candles, period, sumPeriod = 25) {
   if (![period, sumPeriod].every(n => Number.isInteger(n) && n >= 1 && n <= 500)) throw new RangeError('Período fuera de rango.');
   const source = candles.map(b => study === 'MassIndex' ? b.high - b.low : b.close);
   let values;
-  if (study === 'SMA') values = average(source, period);
+  if (study === 'RSI') values = wilderRsi(source,period);
+  else if (study === 'SMA') values = average(source, period);
   else {
     const first = average(source, period, true);
     if (study === 'EMA') values = first;

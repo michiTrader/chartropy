@@ -41,7 +41,7 @@
         <select id="navigation"><option value="smooth">Suave</option><option value="bars">Por vela</option></select>
       </label>
       <label class="navigation">Vista
-        <select id="chart-style"><option value="candle">Velas</option><option value="bar">Barras OHLC</option><option value="line">Línea de cierres</option></select>
+        <select id="chart-style"><option value="candle">Velas</option><option value="bar">Barras OHLC</option><option value="line">Línea de cierres</option><option value="hidden">Ocultar serie base</option></select>
       </label>
     </div>
     <div class="workspace">
@@ -60,8 +60,11 @@
           </div>
         </div>
         <p id="drawing-status" class="source" aria-live="polite" hidden></p>
-        <div class="chart-stage">
+        <div class="chart-body">
+          <nav id="tools-rail" class="tools-rail" aria-label="Herramientas del gráfico"></nav>
+          <div class="chart-stage">
           <canvas id="chart" tabindex="0" aria-label="Gráfico de velas. Usa las flechas para mover la vista y más o menos para cambiar el zoom." aria-describedby="selected-time">Velas y eventos de la grabación.</canvas>
+          <canvas id="whiteboard" aria-label="Pizarra de dibujo libre" hidden></canvas>
           <details id="chart-summary" class="chart-summary" open>
             <summary id="summary-symbol"></summary>
             <div id="summary-candle"></div>
@@ -70,7 +73,9 @@
           <div id="hover-tooltip" class="hover-tooltip" hidden></div>
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
+          </div>
         </div>
+        <p id="pivot-warning" class="pivot-warning" hidden>Los pivotes se colocan en la vela del extremo después de confirmarse.</p>
         <div id="orderflow-key" class="flow-key" hidden></div>
         <div id="benchmark" class="flow-key" hidden><button type="button" id="run-bench">Medir 180 cuadros</button><output id="bench-result" aria-live="polite"></output></div>
         <div id="transport" class="transport">
@@ -88,8 +93,12 @@
               <summary>Configuración</summary>
               <div class="settings-panel">
                 <button type="button" id="appearance">Apariencia y cursor</button>
+                <label>Imán de dibujo <select id="magnet-mode"><option value="off">Apagado</option><option value="soft">Por cercanía</option><option value="strong">Apertura, máximo, mínimo o cierre</option></select></label>
+                <button type="button" id="reset-scales" title="Arrastra sobre cualquiera de los ejes para escalar">Restablecer escalas</button>
+                <label id="workspace-settings">Ancho del panel lateral <input id="workspace-width" type="range" min="22" max="45" value="27"></label>
                 <label>Margen derecho<select id="right-margin-mode"><option value="end">Solo al final</option><option value="always">Siempre</option></select></label>
-                <label>Marco superior<select id="superimpose"><option value="0">Oculto</option><option value="300000">5 minutos</option><option value="3600000">1 hora</option></select></label>
+                <label>Marco superior<select id="superimpose"><option value="0">Oculto</option></select></label>
+                <label><input id="higher-only" type="checkbox"> Mostrar solo el marco superior</label>
                 <div class="margin-fields" aria-label="Márgenes en píxeles">
                   <label>Izquierda<input type="number" min="0" max="160" value="0" data-margin="left"></label>
                   <label>Derecha<input type="number" min="0" max="160" value="40" data-margin="right"></label>

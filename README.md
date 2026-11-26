@@ -21,7 +21,9 @@ Al señalar o tocar una vela aparece su etiqueta. El resumen plegable sigue la v
 
 **Ajustar** abre el estilo y las entradas disponibles de una capa. Un doble clic o doble toque sobre la vela abre la paleta del gráfico. En **Dibujo**, elige la herramienta y pulsa **Dibujar**. Para mover sus anclas, abre **Ajustar → Mover puntos en el gráfico**.
 
-El archivo autónomo incluye períodos editables para cinco estudios locales y variantes precalculadas para 43 indicadores del catálogo actual. Para recalcular otras entradas sobre el mismo mercado sintético con el Python de TradeTropy, ejecuta `python tools/workbench.py --port 0` desde la raíz y abre la dirección local que imprime. Las grabaciones importadas conservan los valores enviados por su productor.
+Arrastra la escala inferior para cambiar el ancho temporal o la escala derecha para cambiar el rango vertical de cada panel. Haz doble clic en el eje o usa **Restablecer escalas**. Los botones de la barra de herramientas muestran su atajo al pasar el cursor. Con **M** alternas el imán entre apagado, por cercanía y ajuste a OHLC. **P** abre la pizarra libre. Se puede dibujar una figura con dos puntos o arrastrando. Las ventanas flotantes se mueven desde su cabecera y se redimensionan desde la esquina.
+
+El archivo autónomo incluye períodos editables para SMA, EMA, RSI, DEMA, TEMA y Mass Index, además de variantes precalculadas para estudios del catálogo. Para recalcular otras entradas sobre el mismo mercado sintético con el Python de TradeTropy, ejecuta `python tools/workbench.py --port 0` desde la raíz y abre la dirección local que imprime. Las grabaciones importadas conservan los valores enviados por su productor.
 
 ## Grabación v1
 

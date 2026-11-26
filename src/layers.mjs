@@ -19,8 +19,13 @@ export function readLayers(input, indices) {
     ids.add(id);
   }
   if (panels.length > 8) throw new Error('La grabación admite hasta ocho paneles.');
+  const layers = indexLayers(input.layers ?? [], ids, indices);
+  return {panels, layers};
+}
+
+function indexLayers(layers, ids, indices) {
   const layerIds = new Set();
-  const layers = (input.layers ?? []).map(layer => {
+  return layers.map(layer => {
     if (!layer || typeof layer !== 'object') throw new Error('Capa inválida.');
     const {id, name, kind, panel = 'main', items, baseline = 0, opacity = 1, placement = 'overlay'} = layer;
     if (!isText(id) || !isText(name) || layerIds.has(id) || !ids.has(panel) || !kinds.has(kind) || !Array.isArray(items) ||
@@ -67,9 +72,15 @@ export function readLayers(input, indices) {
       furthest = Math.max(furthest, item.endIndex);
       return furthest;
     });
-    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points};
+    let confirmation;
+    if (layer.pivot) {
+      const displaced = items.map(item => spans.has(kind)
+        ? {...item, time: item.confirmedFrom, to: item.availableAt}
+        : {...item, time: item.availableAt});
+      [confirmation] = indexLayers([{...layer, pivot: false, items: displaced}], ids, indices);
+    }
+    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points, confirmation};
   });
-  return {panels, layers};
 }
 
 function lowerBound(length, before) {
@@ -83,9 +94,11 @@ function lowerBound(length, before) {
   return low;
 }
 
-export function visibleLayers(recording, first, last, cursor, hidden = new Set()) {
+export function visibleLayers(recording, first, last, cursor, hidden = new Set(), pivotPlacements) {
   const visible = [];
-  for (const layer of recording.layers) {
+  for (const original of recording.layers) {
+    const layer = original.confirmation && pivotPlacements?.get(original.group ?? original.id) !== 'origin'
+      ? original.confirmation : original;
     if (hidden.has(layer.id) || widgets.has(layer.kind)) continue;
     const items = [];
     for (let index = Math.max(0, first - 1); index <= Math.min(last + 1, cursor); index++) {

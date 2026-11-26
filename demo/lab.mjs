@@ -7,6 +7,7 @@ import {simulatedFeed} from './feed.mjs';
 import {catalogNames, catalogRecording, stressRecording} from './catalog.mjs';
 import {chartEditor} from './editor.mjs';
 import {studyValues} from '../src/studies.mjs';
+import {drawingTools} from './drawing-tools.mjs';
 
 const element = id => document.getElementById(id);
 const controls = Object.fromEntries(['chart', 'source', 'instrument', 'recording', 'error', 'navigation',
@@ -22,11 +23,14 @@ const paintTimes = [];
 const chart = new CandleChart(controls.chart, {
   onSelect(index, point) {
     selectBar(index);
-    addDrawingPoint(index, point.value);
+    if (point.start && state.drawing?.length===0 && needsTwoPoints(element('drawing-tool').value))
+      addDrawingPoint(point.start);
+    addDrawingPoint(point.anchor);
   },
   onHover: inspectBar,
   onConfigure(id) { if (id && !state.drawing && !state.justDrew) openEditor(id); },
   onPaint(elapsed) {
+    toolsRail.redraw();
     paintTimes.push(elapsed);
     if (paintTimes.length > 120) paintTimes.shift();
     const sorted = [...paintTimes].sort((a, b) => a - b);
@@ -35,15 +39,29 @@ const chart = new CandleChart(controls.chart, {
   }
 });
 
+const toolsRail = drawingTools(chart, {
+  cancel:()=>setDrawing(false),
+  choose(tool) {
+    if (state.mode==='feed') return;
+    element('drawing-tool').value=tool;
+    element('drawing-tool').dispatchEvent(new Event('change'));
+    element('draw-zone').click();
+  }
+});
+
 const openEditor = chartEditor(chart, {
+  pivotPlacementChanged:syncPivotWarning,
   recording: () => state.recording,
   editDrawing(id) {
     const layer = state.zones.find(l=>l.id===id);
     if (!layer) return;
     setDrawing(false, 'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.');
     const anchors = layer.anchors.map(p=>({...p}));
-    chart.editHandles = {id,anchors,move(key,time,value) {
-      anchors[key] = {time,value};
+    chart.editHandles = {id,anchors,preview(key, anchor) {
+      const draft=anchors.map((point,i)=>i===key ? anchor : point);
+      return drawingPreview(layer.manualTool,draft,layer.items[0].text,{...layer,...chart.layerStyles.get(id)});
+    },move(key,anchor) {
+      anchors[key] = anchor;
       Object.assign(layer, drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.items[0].text));
       layer.anchors = [...anchors]; showDrawings();
     }};
@@ -83,6 +101,14 @@ function put(id, value) { controls[id].textContent = value; }
 
 function setDrawing(active, message = '') {
   chart.editHandles = null;
+  if (active) toolsRail.off();
+  toolsRail.activate(active ? element('drawing-tool').value : null);
+  chart.previewAnchor = chart.previewStart = null;
+  chart.drawingPreview = active ? (anchor,start) => {
+    const tool=element('drawing-tool').value;
+    const points=state.drawing.length===0 && start && needsTwoPoints(tool) ? [start,anchor] : [...state.drawing,anchor];
+    return drawingPreview(tool,points,element('drawing-text').value);
+  } : null;
   element('finish-edit').hidden = true;
   chart.schedule();
   state.drawing = active ? [] : null;
@@ -109,11 +135,13 @@ function showDrawings() {
   selectBar(state.selected);
 }
 
-function addDrawingPoint(index, value) {
-  if (!state.drawing || value == null) return;
-  state.drawing.push({time: state.recording.times[index], value});
+function needsTwoPoints(tool) { return ['rect','segment','arrowline','fib'].includes(tool); }
+
+function addDrawingPoint(anchor) {
+  if (!state.drawing || !anchor) return;
+  state.drawing.push(anchor);
   const tool = element('drawing-tool').value;
-  if (state.drawing.length === 1 && ['rect','segment','arrowline','fib'].includes(tool)) {
+  if (state.drawing.length === 1 && needsTwoPoints(tool)) {
     element('drawing-status').textContent = 'Marca el segundo punto.';
     return;
   }
@@ -123,19 +151,20 @@ function addDrawingPoint(index, value) {
   let id;
   do { id = state.drawingId + '-' + (++state.drawingSerial); } while (state.recording.layers.some(l=>l.id===id));
   state.zones.push({...shape, id, anchors, manualTool:tool, name:name+' '+state.drawingSerial,
-    color:'#93a9d0', opacity:shape.kind === 'rect' ? .2 : .95});
+    color:'#93a9d0', autoscale:false, opacity:shape.kind === 'rect' ? .2 : .95});
   state.justDrew = true; setTimeout(() => {state.justDrew = false;},450);
   setDrawing(false); showDrawings();
 }
 
 function drawingGeometry(tool, anchors, known, text) {
-  const reverse = anchors.length === 2 && anchors[0].time > anchors[1].time;
-  const [a, b = a] = [...anchors].sort((p, q) => p.time - q.time);
+  const reverse = anchors.length === 2 && (anchors[0].time > anchors[1].time ||
+    (anchors[0].time===anchors[1].time && anchors[0].xOffset>anchors[1].xOffset));
+  const [a, b = a] = [...anchors].sort((p, q) => p.time - q.time || (p.xOffset ?? 0) - (q.xOffset ?? 0));
   const availableAt = Math.max(known,b.time);
-  const item = {...a, to:b.time, toValue:b.value, availableAt, reverse};
+  const item = {...a, to:b.time, toValue:b.value, endOffset:b.xOffset, availableAt, reverse};
   let kind = tool, items = [item];
   if (tool === 'horizontal') {
-    kind = 'segment'; items = [{...item, time:state.recording.times[0], to:state.recording.times.at(-1)}];
+    kind = 'segment'; items = [{...item, time:state.recording.times[0], to:state.recording.times.at(-1),xOffset:0,endOffset:0}];
   } else if (tool === 'label') item.text = text;
   else if (tool === 'fib') {
     kind = 'segment';
@@ -145,6 +174,17 @@ function drawingGeometry(tool, anchors, known, text) {
     });
   }
   return {kind,items};
+}
+
+function drawingPreview(tool, anchors, text, style = {color:'#a8bdde', width:1.6}) {
+  const time = state.recording.times[state.cursor];
+  const draft = drawingGeometry(tool,anchors,time,text || 'Nota');
+  const items = draft.items.map(item=>{
+    const index = state.recording.times.indexOf(item.time);
+    const endIndex = state.recording.times.indexOf(item.to);
+    return {...item,index,endIndex};
+  });
+  return {...style,...draft,items,opacity:tool==='rect'?.24:.9};
 }
 
 function compactPrices({open, high, low, close}) {
@@ -161,7 +201,7 @@ function readouts(index) {
 }
 
 function updateSummary(index) {
-  const candle = state.recording?.candles[index];
+  const candle = chart.barForView(index);
   if (state.recording?.times[index] == null || index > state.cursor) return;
   element('summary-candle').textContent = candle ? compactPrices(candle) : '';
   const indicators = element('summary-indicators');
@@ -172,7 +212,7 @@ function updateSummary(index) {
 function inspectBar(point) {
   state.hover = point;
   const tooltip = element('hover-tooltip');
-  const candle = point && state.recording?.candles[point.index];
+  const candle = point && chart.barForView(point.index);
   const time = point && state.recording?.times[point.index];
   if (time == null || point.index > state.cursor) {
     tooltip.hidden = true;
@@ -199,7 +239,7 @@ function inspectBar(point) {
 }
 
 function selectBar(index) {
-  const candle = state.recording.candles[index];
+  const candle = chart.barForView(index);
   const time = state.recording.times[index];
   if (time == null || index > state.cursor) return;
   state.selected = index;
@@ -343,6 +383,16 @@ function setMode(mode) {
   }
 }
 
+function timeframeMinutes(name) {
+  const parts = /^(?:([mhdw])\s*(\d+)|(\d+)\s*([mhdw]))$/i.exec(name.trim());
+  if (!parts) return 0;
+  return Number(parts[2] ?? parts[3]) * {m:1,h:60,d:1440,w:10080}[(parts[1] ?? parts[4]).toLowerCase()];
+}
+
+function syncPivotWarning() {
+  element('pivot-warning').hidden = ![...chart.pivotPlacements.values()].includes('origin');
+}
+
 function load(recording, source) {
   element('launch').hidden = true;
   element('demo').hidden = false;
@@ -371,10 +421,31 @@ function load(recording, source) {
   element('summary-symbol').textContent = `${recording.symbol} · ${recording.timeframe}`;
   paintTimes.length = 0;
   chart.setRecording(recording, state.replayCursor + 1);
+  toolsRail.reset();
+  syncPivotWarning();
   element('chart-style').disabled = element('superimpose').disabled = !recording.candles.length;
   buttons.find(button => button.dataset.mode === 'feed').hidden = recording.candles.length < 2;
-  element('superimpose').value = String(recording.superimpose ?? 0);
-  chart.setSuperimpose(Number(element('superimpose').value));
+  const higher = element('superimpose');
+  const base = timeframeMinutes(recording.timeframe);
+  const available = [1,3,5,10,15,20,30,60,120,240,360,720,1440,2880,10080].filter(minutes=>{
+    if (!base || minutes<=base || minutes%base!==0) return false;
+    let previous=-1, count=0;
+    const interval=minutes*60000;
+    return recording.times.some(time=>{
+      const bucket=Math.floor(time/interval);
+      count=bucket===previous ? count+1 : 1;
+      previous=bucket;
+      return count===minutes/base;
+    });
+  });
+  higher.replaceChildren(new Option('Oculto','0'),...available.map(minutes=>new Option(
+    minutes>=1440 ? minutes/1440+' d' : minutes>=60 ? minutes/60+' h' : minutes+' min',String(minutes*60000))));
+  higher.value=available.includes(recording.superimpose/60000) ? String(recording.superimpose) : '0';
+  higher.disabled=!available.length || !recording.candles.length;
+  chart.setSuperimpose(Number(higher.value));
+  chart.higherOnly=false;
+  element('higher-only').checked=false;
+  element('higher-only').disabled=!Number(higher.value);
   state.widgets = chartWidgets({overlay: element('overlay-widgets'), below: element('below-widgets'),
     floating: element('floating-widgets')}, recording, action => {
     if (action === 'latest') chart.setOffset(chart.maxOffset);
@@ -389,20 +460,28 @@ function renderToggles() {
   const recording = state.recording;
   const toggles = element('layer-toggles');
   toggles.replaceChildren();
+  const groups=new Map();
   for (const layer of recording.layers) {
     if (['table', 'button'].includes(layer.kind)) continue;
+    const key=layer.group ?? layer.id;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(layer);
+  }
+  for (const members of groups.values()) {
+    const layer=members.find(l=>l.referenceValue==null) ?? members[0];
+    const name=layer.groupName ?? layer.name;
     const label = document.createElement('label');
     const input = document.createElement('input');
-    input.type = 'checkbox'; input.checked = !chart.hiddenLayers.has(layer.id);
+    input.type='checkbox'; input.checked=members.some(l=>!chart.hiddenLayers.has(l.id));
     input.addEventListener('change', () => {
-      chart.setLayerVisible(layer.id, input.checked);
+      for (const member of members) chart.setLayerVisible(member.id,input.checked);
       if (input.checked && layer.kind === 'footprint') chart.focusFootprint();
       selectBar(state.selected);
     });
-    label.append(input, ' ' + layer.name);
+    label.append(input, ' ' + name);
     const row = document.createElement('div'); row.className = 'layer-row';
     const settings = document.createElement('button');
-    settings.textContent = 'Ajustar'; settings.setAttribute('aria-label','Configurar ' + layer.name);
+    settings.textContent = 'Ajustar'; settings.setAttribute('aria-label','Configurar ' + name);
     settings.onclick = () => openEditor(layer.id);
     row.append(label,settings); toggles.append(row);
   }
@@ -430,7 +509,7 @@ async function openExample(name) {
     else if (name !== 'Heatmap' && !stress) {
       // Some indicators only emit occasional marks. Open at the most recent one.
       const marks = rec.layers.flatMap(l=>l.items.filter(i=>i.availableAt || i.time));
-      const last = marks.reduce((t,i)=>Math.max(t,i.to ?? i.time),0);
+      const last = marks.reduce((t,i)=>Math.max(t,i.confirmedFrom != null ? i.availableAt : i.to ?? i.time),0);
       const index = rec.times.indexOf(last);
       if (index >= 0 && index < rec.times.length - chart.span / 2) chart.setOffset(index - chart.span / 2);
     }
@@ -469,7 +548,16 @@ element('run-bench').onclick = async event => {
     if (rec===state.recording) chart.setOffset(original);
   }
 };
-element('superimpose').addEventListener('change', event => chart.setSuperimpose(Number(event.target.value)));
+element('superimpose').addEventListener('change', event => {
+  const interval=Number(event.target.value);
+  chart.setSuperimpose(interval);
+  element('higher-only').disabled=!interval;
+  selectBar(state.selected);
+  inspectBar(state.hover);
+});
+element('higher-only').onchange=event=>{chart.higherOnly=event.target.checked;selectBar(state.selected);inspectBar(state.hover);chart.schedule();};
+element('reset-scales').onclick=()=>chart.resetScales();
+element('workspace-width').oninput=event=>document.querySelector('.workspace').style.setProperty('--sidebar-width', event.target.value+'%');
 controls.navigation.addEventListener('change', () => chart.setNavigation(controls.navigation.value));
 element('draw-zone').addEventListener('click', () => {
   if (state.drawing) setDrawing(false);

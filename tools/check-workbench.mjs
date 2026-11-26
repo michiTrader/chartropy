@@ -79,12 +79,64 @@ try {
   await pointer('mouseReleased',cx-55,cy+32);
   await page("document.querySelector('#finish-edit').click();document.querySelector('#undo-zone').click()");
   assert.ok(await page("document.querySelector('#undo-zone').hidden"));
-  if(await page("Boolean(document.querySelector('meta[name=chartropy-compute]'))")){
+  const paint=()=>page('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  const chartImage=()=>page("document.querySelector('#chart').toDataURL()");
+  const drag=async(x,y,dx,dy)=>{
+    await pointer('mousePressed',x,y,true);
+    await pointer('mouseMoved',x+dx,y+dy,true);
+    await pointer('mouseReleased',x+dx,y+dy);
+    await paint();
+  };
+  await page("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'m',bubbles:true}))");
+  assert.equal(await page("document.querySelector('[aria-keyshortcuts=M]').getAttribute('aria-pressed')"),'true');
+  await page("document.querySelector('[aria-keyshortcuts=P]').click()");
+  await drag(cx-35,cy+16,80,50);
+  assert.ok(await page("document.querySelector('#whiteboard').getContext('2d').getImageData(0,0,whiteboard.width,whiteboard.height).data.some((x,i)=>i%4===3&&x)"));
+  await page("document.querySelector('[aria-keyshortcuts=P]').click();document.querySelector('[aria-keyshortcuts=U]').click()");
+  assert.ok(await page("document.querySelector('#whiteboard').hidden"));
+  await paint();
+  const [l,t,w,h]=await page("(()=>{const r=document.querySelector('#chart').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()");
+  let image=await chartImage();
+  await drag(l+w-40,t+h*.45,0,65);
+  assert.ok(await chartImage()!==image,'El arrastre del eje de precios debe cambiar la escala');
+  image=await chartImage();
+  await drag(l+w*.60,t+h-13,58,0);
+  assert.ok(await chartImage()!==image,'El arrastre del eje de tiempo debe cambiar la escala');
+  const oldWidth=await page("document.querySelector('.chart-window').offsetWidth");
+  await page("document.querySelector('.window-resize').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}))");
+  assert.ok(await page("document.querySelector('.chart-window').offsetWidth") > oldWidth);
+  await change('superimpose','300000');
+  assert.equal(await page("document.querySelector('#higher-only').disabled"),false);
+  await page("document.querySelector('#higher-only').click()");
+  await paint();
+  await page("document.querySelector('#higher-only').click()");
+  await paint();
+  image=await chartImage();
+  await change('chart-style','hidden');
+  await paint();
+  assert.ok(await chartImage()!==image,'Ocultar la serie base debe conservar las demás capas y quitar las velas');
+  await change('chart-style','candle');
+  await change('catalog','ZigZag');
+  await wait("document.querySelector('#instrument').textContent.startsWith('ZigZag')");
+  await page("document.querySelector('.layer-row button').click()");
+  await page(`{const field=[...document.querySelectorAll('#editor select')].find(s=>s.querySelector('[value=origin]'));field.value='origin';field.dispatchEvent(new Event('change'));}`);
+  assert.ok(await page("!document.querySelector('#pivot-warning').hidden"));
+  await page("document.querySelector('#editor').close()");
+  await paint();
+  const zig=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'ZigZag-1280.png'),Buffer.from(zig.data,'base64'));
+  {
+    const compute=await page("Boolean(document.querySelector('meta[name=chartropy-compute]'))");
     await change('catalog','RSI');
     await wait("document.querySelector('#instrument').textContent.startsWith('RSI')");
+    assert.equal(await page("document.querySelectorAll('.layer-row').length"),1);
     await page("document.querySelector('.layer-row button').click()");
-    await page(`{const input=document.querySelector('#editor-fields input[type=number]');input.value=7;input.dispatchEvent(new Event('change'));document.querySelector('#editor-fields button').click();}`);
-    await wait("document.querySelector('#editor-fields input[type=number]').value==='7' && !document.querySelector('#editor-fields button').disabled");
+    assert.equal(await page("[...document.querySelectorAll('#editor-fields label')].filter(l=>l.textContent.startsWith('Nivel')).length"),2);
+    await page(`{const input=document.querySelector('#editor-fields input[type=number]');input.value=7;input.dispatchEvent(new Event('change'));if(${compute}) document.querySelector('#editor-fields button').click();}`);
+    if (compute) await wait("document.querySelector('#editor-fields input[type=number]').value==='7' && !document.querySelector('#editor-fields button').disabled");
+    else await wait("document.querySelector('#editor-fields input[type=number]').value==='7'");
+    await page(`{const input=[...document.querySelectorAll('#editor-fields label')].find(l=>l.textContent.startsWith('Nivel')).querySelector('input');input.value=75;input.dispatchEvent(new Event('change'));}`);
+    await paint();
     await page("document.querySelector('#editor').close()");
   }
   for(const width of [1280,390]){

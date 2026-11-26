@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {CandleChart} from '../src/candle-chart.mjs';
 import {readRecording} from '../src/recording.mjs';
+import {studyValues} from '../src/studies.mjs';
 
 const folder = resolve(process.argv[2] ?? 'dist/tradetropy');
 const json = name => JSON.parse(readFileSync(resolve(folder, name + '.json'), 'utf8'));
@@ -16,6 +17,15 @@ try {
     const raw = json(name);
     const recording = readRecording(raw);
     if (raw.parameterPreset) readRecording({...raw, layers:raw.parameterPreset.layers});
+    if (name === 'RSI') {
+      const actual = studyValues('RSI', recording.candles, 14);
+      const expected = recording.layers[0].items;
+      assert.equal(actual.length, expected.length);
+      actual.forEach(({time,value}, index) => {
+        assert.equal(time, expected[index].time);
+        assert.ok(Math.abs(value - expected[index].value) < 1e-10);
+      });
+    }
     for (const width of [390, 1152]) {
       let paths = 0;
       const ctx = new Proxy({}, {get(store, key) {

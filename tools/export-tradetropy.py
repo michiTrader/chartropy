@@ -200,6 +200,8 @@ def indicator_case(cls, columns, ohlcv, ticks, book, overrides=None):
     config = obj.plot_config
     panel = 'main' if config.resolve_overlay(obj.category) else 'indicator'
     layers = []
+    if name in {'ConfirmedPivot', 'ConfirmedPivotSeries', 'ZigZag'}:
+        return pivot_layers(name, actual, times, panel)
     causal_series = {'SMA', 'EMA', 'MACD', 'WMA', 'RSI', 'ATR', 'BollingerBands', 'StdDev',
                      'ROC', 'Momentum', 'CCI', 'WilliamsR', 'MFI', 'OBV'}
     for index, band in enumerate(actual):
@@ -231,8 +233,10 @@ def indicator_case(cls, columns, ohlcv, ticks, book, overrides=None):
         if not np.isfinite(ref.get('value', np.nan)):
             continue
         level = float(ref['value'])
-        layers.append(dict(name=str(ref.get('label') or level), kind='segment', panel=panel,
+        label = {70: 'Sobrecompra', 30: 'Sobreventa'}.get(level) if name == 'RSI' else None
+        layers.append(dict(name=label or str(ref.get('label') or level), referenceValue=level, kind='segment', panel=panel,
                            color=style_color(ref.get('color')) or '#818b9d', dash=ref.get('dash', 'dashed'),
+                           width=float(ref.get('width',1)),
                            items=[dict(time=int(times[0]), to=int(times[-1]), value=level, toValue=level)]))
     drawings = obj.draw(interval_ms=MINUTE * 5)
     groups = drawings if isinstance(drawings, Mapping) else {name: drawings}
@@ -253,6 +257,29 @@ def indicator_case(cls, columns, ohlcv, ticks, book, overrides=None):
                 if group == 'BBO':
                     layer['name'] = 'Mejor bid' if not any(l['name'] == 'Mejor bid' for l in layers) else 'Mejor ask'
                 layers.append(layer)
+    for layer in layers:
+        layer.update(group=name, groupName=name)
+    return layers
+
+
+def pivot_layers(name, bands, times, panel):
+    def points(values, origins):
+        return [dict(time=int(origin), availableAt=int(confirm), value=float(value))
+                for origin, confirm, value in zip(origins, times, values)
+                if np.isfinite(origin) and np.isfinite(value)]
+
+    if name == 'ZigZag':
+        pivots = points(bands[0], bands[1])
+        spans = [dict(a, to=b['time'], toValue=b['value'], confirmedFrom=a['availableAt'],
+                      availableAt=b['availableAt']) for a, b in zip(pivots, pivots[1:])]
+        return [dict(name='ZigZag', kind='segment', items=spans, panel=panel, pivot=True,
+                     width=2, color='#e6a729', group=name, groupName=name)] if spans else []
+    layers = []
+    for band, title, tint in [(0, 'Máximos', '#e6a729'), (1, 'Mínimos', '#80a9dc')]:
+        marks = points(bands[band], bands[band+2])
+        if marks:
+            layers.append(dict(name=title, kind='scatter', items=marks, panel=panel, pivot=True,
+                               color=tint, group=name, groupName=name))
     return layers
 
 
@@ -312,10 +339,12 @@ def parameter_preset(cls):
     """One alternate upstream calculation on exactly the same market input."""
     params = inspect.signature(cls).parameters
     for key in ('length', 'period', 'fast', 'k_period', 'lookback', 'window', 'bins', 'n_bins',
-                'num_bins', 'threshold', 'multiplier', 'price_bucket', 'swing_length', 'depth'):
+                'num_bins', 'threshold', 'multiplier', 'price_bucket', 'swing', 'swing_length', 'depth'):
         if key not in params:
             continue
         default = params[key].default
+        if key == 'swing':
+            return key, default, default + 2
         if cls.__name__ == 'Heatmap' and key == 'price_bucket':
             return key, .1, .25
         if key == 'length' and default is inspect.Parameter.empty:
@@ -365,8 +394,8 @@ def main():
                         recording['parameterPreset'] = dict(key=key, default=default, other=other, layers=alternate)
                 except (ValueError, TypeError, IndexError, ZeroDivisionError):
                     pass
-            if name in ('SMA', 'EMA'):
-                layers[0].update(study=name, period=20)
+            if name in ('SMA', 'EMA', 'RSI'):
+                layers[0].update(study=name, period=14 if name == 'RSI' else 20)
             content = json.dumps(recording, allow_nan=False, separators=(',', ':'))
             (args.output / f'{name}.json').write_text(content, encoding='utf-8')
             manifest[name] = {'state': 'exported', 'layers': len(layers), 'items': sum(len(layer['items']) for layer in layers)}

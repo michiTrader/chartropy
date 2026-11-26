@@ -42,7 +42,8 @@ export function exampleRecording() {
 
       {id: 'zone', name: 'Zona y etiqueta', kind: 'rect', opacity: .18, items: [{time: candles[signal - 20].time,
         to: candles[exit].time, availableAt: candles[signal].time, value: entryPrice, toValue: stopPrice}]},
-      {id: 'notes', name: 'Marcadores', kind: 'label', items: [{time: candles[signal].time, value: entryPrice, text: 'Señal'}]},
+      {id: 'notes', name: 'Marcadores', kind: 'label', items: [{time: candles[signal].time,
+        value: candles[signal].high, xOffsetPx: -7, yOffsetPx: 15, align: 'right', text: 'Señal'}]},
       {id: 'trade', name: 'Estado', kind: 'table', placement: 'floating', items: [
         {time: candles[entry].time, rows: [['Operación', 'Abierta']]},
         {time: candles[exit].time, rows: [['Operación', 'Cerrada']]}

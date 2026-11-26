@@ -84,7 +84,7 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, 
           const end = Math.min(item.endIndex, cursor);
           const fraction = item.endIndex === item.index ? 1 : (end - item.index) / (item.endIndex - item.index);
           ctx.beginPath(); ctx.moveTo(cx, cy);
-          const ex = x(end + (end < cursor ? item.endOffset ?? 0 : 0)), ey = y(item.value + (item.toValue - item.value) * fraction);
+          const ex = x(end + (end === item.endIndex ? item.endOffset ?? 0 : 0)), ey = y(item.value + (item.toValue - item.value) * fraction);
           ctx.lineTo(ex, ey); ctx.stroke();
           if (kind === 'arrowline') {
             const reverse = item.reverse === true;
@@ -125,7 +125,7 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, 
         case 'arrow':
           ctx.beginPath();
           if (kind === 'scatter') {
-            const radius = (item.size ?? 6) / 2;
+            const radius = (layer.pointSize ?? item.size ?? 6) / 2;
             if (item.marker === 'square') ctx.rect(cx - radius, cy - radius, 2 * radius, 2 * radius);
             else if (['triangle','inverted_triangle','diamond'].includes(item.marker)) {
               const sign = item.marker === 'inverted_triangle' ? -1 : 1;

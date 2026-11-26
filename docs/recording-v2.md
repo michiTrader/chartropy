@@ -36,6 +36,10 @@ La V2 conserva `symbol`, `timeframe`, `priceDigits`, `events` e `indicatorReadou
 
 `main` es el panel principal. Las capas aceptan `color` hexadecimal de seis cifras, `opacity`, `baseline`, `autoscale` y `placement` (`overlay`, `below` o `floating`). La capa puede mostrar estados sucesivos de una tabla o botón conforme se mueve el reloj. Los ejemplos HTML procesan el texto de la grabación como texto del DOM.
 
+Las capas pueden compartir `group` y `groupName` para exponer un solo indicador en el menú. Un segmento de referencia puede declarar `referenceValue` para que su nivel y estilo sean editables dentro de ese indicador.
+
+Un pivote confirmado puede declarar `pivot: true`. Sus puntos guardan la vela del extremo en `time` y la vela de confirmación en `availableAt`. Para un tramo ZigZag, `time` y `to` identifican los extremos y `confirmedFrom` y `availableAt` las dos confirmaciones. El tramo aparece al confirmarse el segundo pivote. ChartTropy usa por defecto la ubicación de confirmación. La vista del extremo cambia la posición del dibujo después de confirmarse, conservando la disponibilidad original y los mismos datos de entrada.
+
 ## Flujos
 
 `LiveRecording.apply(packet)` empieza con `{"type":"snapshot","sequence":1,"recording":{…}}`. Sigue con `{"type":"delta","sequence":2,"candles":[…]}`. Un delta puede reemplazar la última vela, añadir otras o hacer las dos cosas. Campos opcionales `events`, `layers` e `indicatorReadouts` reemplazan la colección correspondiente. Los mensajes duplicados se ignoran. Si falta una secuencia, el cliente espera una instantánea.
