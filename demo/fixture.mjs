@@ -35,17 +35,11 @@ export function exampleRecording() {
     if (index >= 20) total -= candles[index - 20].close;
     if (index >= 19) values.push({time: candle.time, value: total / 20});
   });
-  const tradeBars = candles.slice(signal - 20, exit + 1);
-  const tickSize = .0001;
-  const footprint = tradeBars.map((candle, index) => ({time: candle.time, tickSize,
-    levels: [-1, 0, 1].map(level => ({price: candle.close + level * tickSize, bid: 2 + index % 7, ask: 3 + index % 11}))}));
-  const heat = footprint.flatMap(({time, levels}) => levels.map(({price, bid}) => ({time, to: time,
-    value: price - tickSize / 2, toValue: price + tickSize / 2, color: bid >= 5 ? '#ad5e34' : '#247a73'})));
+  // The order-flow examples use independent book and trade inputs from the catalog.
   return readRecording({version: 2, symbol: 'EUR/USD', timeframe: 'M1', priceDigits: 5, candles,
     layers: [
-      {id: 'sma', name: 'SMA 20', kind: 'line', color: '#5087bb', items: values},
-      {id: 'heat', name: 'Heatmap de ejemplo', kind: 'heatmap', opacity: .36, placement: 'below', items: heat},
-      {id: 'footprint', name: 'Footprint de ejemplo', kind: 'footprint', visible: false, items: footprint},
+{id: 'sma', name: 'SMA 20', study: 'SMA', period: 20, kind: 'line', color: '#7898ba', items: values},
+
       {id: 'zone', name: 'Zona y etiqueta', kind: 'rect', opacity: .18, items: [{time: candles[signal - 20].time,
         to: candles[exit].time, availableAt: candles[signal].time, value: entryPrice, toValue: stopPrice}]},
       {id: 'notes', name: 'Marcadores', kind: 'label', items: [{time: candles[signal].time, value: entryPrice, text: 'Señal'}]},

@@ -4,6 +4,10 @@ import {exampleRecording, analysisRecording} from './fixture.mjs';
 import {chartWidgets} from './widgets.mjs';
 import {simulatedFeed} from './feed.mjs';
 
+import {catalogNames, catalogRecording, stressRecording} from './catalog.mjs';
+import {chartEditor} from './editor.mjs';
+import {studyValues} from '../src/studies.mjs';
+
 const element = id => document.getElementById(id);
 const controls = Object.fromEntries(['chart', 'source', 'instrument', 'recording', 'error', 'navigation',
   'latest', 'transport', 'play', 'previous', 'next', 'cursor', 'position', 'progress', 'timing',
@@ -21,6 +25,7 @@ const chart = new CandleChart(controls.chart, {
     addDrawingPoint(index, point.value);
   },
   onHover: inspectBar,
+  onConfigure(id) { if (id && !state.drawing && !state.justDrew) openEditor(id); },
   onPaint(elapsed) {
     paintTimes.push(elapsed);
     if (paintTimes.length > 120) paintTimes.shift();
@@ -30,38 +35,116 @@ const chart = new CandleChart(controls.chart, {
   }
 });
 
+const openEditor = chartEditor(chart, {
+  recording: () => state.recording,
+  editDrawing(id) {
+    const layer = state.zones.find(l=>l.id===id);
+    if (!layer) return;
+    setDrawing(false, 'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.');
+    const anchors = layer.anchors.map(p=>({...p}));
+    chart.editHandles = {id,anchors,move(key,time,value) {
+      anchors[key] = {time,value};
+      Object.assign(layer, drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.items[0].text));
+      layer.anchors = [...anchors]; showDrawings();
+    }};
+    element('finish-edit').hidden=false;
+    chart.schedule();
+  },
+  presetValue: () => state.preset,
+  canCompute: () => state.catalogCase && document.querySelector('meta[name="chartropy-compute"]'),
+  async compute(inputs) {
+    const base = state.base;
+    const response = await fetch('/api/study',{method:'POST',headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name:base.symbol,inputs})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    if (base !== state.base) return;
+    const fields = Object.fromEntries(Object.entries(base.inputs).map(([k,f])=>[k,{...f,value:inputs[k]}]));
+    refreshStudies({...base,layers:result.layers,inputs:fields});
+  },
+  changePreset(value) {
+    const p = state.original.parameterPreset;
+    state.preset = value;
+    refreshStudies({...state.original, layers: value === p.other ? p.layers : state.original.layers});
+  },
+  replaceStudy(id, period, sumPeriod) {
+    const base = {...state.base, layers: state.base.layers.map(layer => layer.id !== id ? layer :
+      {...layer, period, sumPeriod, name: layer.study + ' ' + period, items: studyValues(layer.study, state.base.candles, period, sumPeriod)})};
+    if (state.base.indicatorReadouts) {
+      const original = state.original.layers.find(layer => layer.id === id);
+      const others = (state.original.indicatorReadouts || []).filter(r => r.name !== original?.name);
+      base.indicatorReadouts = others;
+    }
+    refreshStudies(base);
+  }
+});
+
 function put(id, value) { controls[id].textContent = value; }
 
 function setDrawing(active, message = '') {
+  chart.editHandles = null;
+  element('finish-edit').hidden = true;
+  chart.schedule();
   state.drawing = active ? [] : null;
   element('draw-zone').setAttribute('aria-pressed', String(active));
   element('drawing-status').textContent = message;
   element('drawing-status').hidden = !message;
 }
 
+function refreshStudies(base) {
+  state.base = readRecording({...base,panels:base.panels.slice(1)});
+  if (state.mode === 'feed') {
+    pause();
+    state.start = state.feedIndex;
+    setMode('feed');
+  } else showDrawings();
+}
+
 function showDrawings() {
   const {base, cursor, zones} = state;
-  const layers = base.layers.map(layer => ({...layer}));
-  if (zones.length) layers.push({id: state.drawingId, name: 'Zonas del banco', kind: 'rect',
-    color: '#5087bb', opacity: .22, items: zones});
-  const input = {...base, version: 2, timeline: base.candles.length ? undefined : base.times,
-    panels: base.panels.slice(1), layers};
-  state.recording = readRecording(input);
+  state.recording = zones.length ? readRecording({...base,version:2,panels:base.panels.slice(1),layers:[...base.layers,...zones]}) : base;
   chart.setRecording(state.recording, cursor + 1, {preserveView: true});
   element('undo-zone').hidden = !zones.length;
+  renderToggles();
+  selectBar(state.selected);
 }
 
 function addDrawingPoint(index, value) {
   if (!state.drawing || value == null) return;
   state.drawing.push({time: state.recording.times[index], value});
-  if (state.drawing.length === 1) {
-    element('drawing-status').textContent = 'Marca la esquina opuesta.';
+  const tool = element('drawing-tool').value;
+  if (state.drawing.length === 1 && ['rect','segment','arrowline','fib'].includes(tool)) {
+    element('drawing-status').textContent = 'Marca el segundo punto.';
     return;
   }
-  const [first, last] = state.drawing.sort((a, b) => a.time - b.time);
-  state.zones.push({...first, to: last.time, toValue: last.value, availableAt: state.recording.times[state.cursor]});
-  setDrawing(false);
-  showDrawings();
+  const anchors = state.drawing;
+  const shape = drawingGeometry(tool, anchors, state.recording.times[state.cursor], element('drawing-text').value.trim() || 'Nota');
+  const name = element('drawing-tool').selectedOptions[0].textContent;
+  let id;
+  do { id = state.drawingId + '-' + (++state.drawingSerial); } while (state.recording.layers.some(l=>l.id===id));
+  state.zones.push({...shape, id, anchors, manualTool:tool, name:name+' '+state.drawingSerial,
+    color:'#93a9d0', opacity:shape.kind === 'rect' ? .2 : .95});
+  state.justDrew = true; setTimeout(() => {state.justDrew = false;},450);
+  setDrawing(false); showDrawings();
+}
+
+function drawingGeometry(tool, anchors, known, text) {
+  const reverse = anchors.length === 2 && anchors[0].time > anchors[1].time;
+  const [a, b = a] = [...anchors].sort((p, q) => p.time - q.time);
+  const availableAt = Math.max(known,b.time);
+  const item = {...a, to:b.time, toValue:b.value, availableAt, reverse};
+  let kind = tool, items = [item];
+  if (tool === 'horizontal') {
+    kind = 'segment'; items = [{...item, time:state.recording.times[0], to:state.recording.times.at(-1)}];
+  } else if (tool === 'label') item.text = text;
+  else if (tool === 'fib') {
+    kind = 'segment';
+    items = [0,.236,.382,.5,.618,.786,1].map(r => {
+      const value = reverse ? b.value + (a.value - b.value) * r : a.value + (b.value - a.value) * r;
+      return {...item,value,toValue:value};
+    });
+  }
+  return {kind,items};
 }
 
 function compactPrices({open, high, low, close}) {
@@ -70,7 +153,10 @@ function compactPrices({open, high, low, close}) {
 }
 
 function readouts(index) {
-  return (state.recording.readoutsByBar.get(index) ?? [])
+  const values = [...(state.recording.readoutsByBar.get(index) ?? [])];
+  for (const entry of chart.layerReadouts(index))
+    if (Number.isFinite(entry.value) && !values.some(v=>v.name===entry.name)) values.push(entry);
+  return values.slice(0, 4)
     .map(({name, value}) => `${name} ${state.price.format(value)}`).join(' · ');
 }
 
@@ -102,7 +188,8 @@ function inspectBar(point) {
       .filter(([, value]) => Number.isFinite(value)).map(([name, value]) => `${name} ${state.price.format(value)}`);
     return `${layer.name} · Vol ${state.price.format(layer.total)} · Δ ${state.price.format(layer.delta)}${levels.length ? ` · ${levels.join(' · ')}` : ''}`;
   });
-  const lines = [`${date.format(time)} UTC`, candle ? compactPrices(candle) : '', readouts(point.index), ...layerInfo].filter(Boolean);
+  const book = (point.liquidity ?? []).map(l => 'L2 ' + l.side + ' · ' + integer.format(l.volume) + ' @ ' + state.price.format(l.price));
+  const lines = [date.format(time)+' UTC', ...book, candle ? compactPrices(candle) : '', readouts(point.index), ...layerInfo].filter(Boolean);
   tooltip.replaceChildren(...lines.map(text => Object.assign(document.createElement('p'), {textContent: text})));
   const {clientWidth, clientHeight} = controls.chart;
   const left = Math.max(8, Math.min(point.x + 12, clientWidth - tooltip.offsetWidth - 8));
@@ -130,6 +217,7 @@ function selectBar(index) {
     return row;
   }));
 
+  footprintDetails(index);
   const events = state.recording.eventsByBar.get(index) ?? [];
   put('event-count', String(events.length));
   controls.events.replaceChildren(...(events.length ? events.map(event => {
@@ -141,6 +229,26 @@ function selectBar(index) {
     item.append(title, detail);
     return item;
   }) : [Object.assign(document.createElement('li'), {textContent: 'Sin eventos en esta vela.'})]));
+}
+
+function footprintDetails(index) {
+  const box = element('footprint-detail');
+  const layer = state.recording.layers.find(l => l.kind === 'footprint' && !chart.hiddenLayers.has(l.id));
+  const bar = layer?.points.get(index)?.find(item => item.known <= state.cursor);
+  box.hidden = !bar;
+  if (!bar) return;
+  const volume = new Intl.NumberFormat('es-CO',{maximumFractionDigits:1});
+  const table = document.createElement('table');
+  const delta = bar.levels.reduce((s,l)=>s+l.ask-l.bid,0);
+  table.createCaption().textContent = 'Footprint · Δ ' + volume.format(delta);
+  const header = table.createTHead().insertRow();
+  for (const text of ['Precio','Bid','Ask']) header.append(Object.assign(document.createElement('th'),{textContent:text}));
+  const body = table.createTBody();
+  for (const level of [...bar.levels].sort((a,b)=>b.price-a.price)) {
+    const row = body.insertRow(); row.dataset.poc = String(level.price===bar.poc);
+    for (const value of [(level.price===bar.poc?'POC · ':'')+state.price.format(level.price),volume.format(level.bid),volume.format(level.ask)]) row.insertCell().textContent=value;
+  }
+  box.replaceChildren(table);
 }
 
 function renderEvents() {
@@ -189,13 +297,13 @@ function play() {
   if (state.mode === 'feed') {
     if (state.stopFeed || state.feedIndex >= state.base.times.length - 1) return;
     put('play', 'Pausar');
-    state.stopFeed = simulatedFeed(state.base, state.feedIndex, (received, index) => {
+    state.stopFeed = simulatedFeed(state.base, state.feedIndex, (received, index, closed) => {
       state.feedIndex = index;
       state.recording = received;
       state.cursor = received.times.length - 1;
       chart.setRecording(received, received.times.length, {preserveView: true});
       selectBar(state.cursor);
-      state.widgets(-1);
+      state.widgets(closed);
       renderEvents();
       put('progress', `${date.format(received.times.at(-1))} UTC`);
     }, status => {
@@ -239,7 +347,16 @@ function load(recording, source) {
   element('launch').hidden = true;
   element('demo').hidden = false;
   state.recording = recording;
-  state.base = recording;
+  state.original = state.base = recording;
+  state.catalogCase = false;
+  state.preset = null;
+  state.drawingSerial = 0;
+  element('chart-summary').open=true;
+  element('benchmark').hidden = !['Carga combinada','Carga máxima'].includes(recording.symbol);
+  element('bench-result').textContent = '';
+  const key = element('orderflow-key');
+  key.textContent = recording.layers.some(l=>l.kind==='footprint') ? 'Bid a la izquierda · Ask a la derecha · contorno en el POC. Selecciona una vela para leer todos sus niveles.' : recording.layers.some(l=>l.kind==='heatmap') ? 'Liquidez L2 · Cada franja sigue un nivel de precio. La intensidad indica el volumen en espera.' : '';
+  key.hidden = !key.textContent;
   state.zones = [];
   state.drawingId = 'manual-zone';
   while (recording.layers.some(layer => layer.id === state.drawingId)) state.drawingId += '-local';
@@ -263,34 +380,108 @@ function load(recording, source) {
     if (action === 'latest') chart.setOffset(chart.maxOffset);
     if (action === 'play') state.timer ? pause() : play();
   });
+  for (const layer of recording.layers) chart.setLayerVisible(layer.id, layer.visible !== false);
+  renderToggles();
+  setMode('replay');
+}
+
+function renderToggles() {
+  const recording = state.recording;
   const toggles = element('layer-toggles');
   toggles.replaceChildren();
   for (const layer of recording.layers) {
     if (['table', 'button'].includes(layer.kind)) continue;
     const label = document.createElement('label');
     const input = document.createElement('input');
-    input.type = 'checkbox'; input.checked = layer.visible !== false;
-    chart.setLayerVisible(layer.id, input.checked);
-    input.addEventListener('change', () => chart.setLayerVisible(layer.id, input.checked));
-    label.append(input, ` ${layer.name}`); toggles.append(label);
+    input.type = 'checkbox'; input.checked = !chart.hiddenLayers.has(layer.id);
+    input.addEventListener('change', () => {
+      chart.setLayerVisible(layer.id, input.checked);
+      if (input.checked && layer.kind === 'footprint') chart.focusFootprint();
+      selectBar(state.selected);
+    });
+    label.append(input, ' ' + layer.name);
+    const row = document.createElement('div'); row.className = 'layer-row';
+    const settings = document.createElement('button');
+    settings.textContent = 'Ajustar'; settings.setAttribute('aria-label','Configurar ' + layer.name);
+    settings.onclick = () => openEditor(layer.id);
+    row.append(label,settings); toggles.append(row);
   }
   element('layer-options').hidden = !toggles.children.length;
-  setMode('replay');
 }
 
 buttons.forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
-element('example').addEventListener('change', event => load(
-  event.target.value === 'analysis' ? analysisRecording() : exampleRecording(), 'Grabación sintética'));
+let request = 0;
+async function openExample(name) {
+  const current = ++request;
+  controls.error.hidden = true;
+  try {
+    if (['analysis','price'].includes(name)) {
+      load(name === 'analysis' ? analysisRecording() : exampleRecording(),'Grabación sintética');
+      return;
+    }
+    const stress = name === 'stress' || name === 'dense';
+    const rec = await (stress ? stressRecording(name === 'dense') : catalogRecording(name));
+    if (request !== current) return;
+    const native = rec.layers.some(layer => ['DEMA','TEMA','MassIndex'].includes(layer.study));
+    load(rec, native ? 'Cálculo ChartTropy · datos sintéticos' : 'Cálculo TradeTropy · datos sintéticos');
+    state.catalogCase = !stress;
+    setMode('history');
+    if (name === 'Footprint') { chart.focusFootprint(); element('chart-summary').open=false; }
+    else if (name !== 'Heatmap' && !stress) {
+      // Some indicators only emit occasional marks. Open at the most recent one.
+      const marks = rec.layers.flatMap(l=>l.items.filter(i=>i.availableAt || i.time));
+      const last = marks.reduce((t,i)=>Math.max(t,i.to ?? i.time),0);
+      const index = rec.times.indexOf(last);
+      if (index >= 0 && index < rec.times.length - chart.span / 2) chart.setOffset(index - chart.span / 2);
+    }
+  } catch (err) { if (request === current) {put('error',err.message);controls.error.hidden=false;} }
+}
+element('example').addEventListener('change', event => {element('catalog').value='';openExample(event.target.value);});
+element('catalog').addEventListener('change', event => {
+  if (!event.target.value) return;
+  element('example').value = [...element('example').options].some(o=>o.value===event.target.value) ? event.target.value : '';
+  openExample(event.target.value);
+});
+catalogNames().then(names => { for (const name of names) element('catalog').add(new Option(name,name)); })
+  .catch(() => {element('catalog').options[0].textContent='Catálogo sin generar';});
+element('appearance').onclick = () => {element('chart-settings').open=false; openEditor();};
+element('drawing-tool').onchange = event => {setDrawing(false);element('drawing-text').hidden=event.target.value!=='label';};
+element('run-bench').onclick = async event => {
+  const button = event.currentTarget, rec = state.recording, original = chart.offset;
+  const paint = [], frames = [];
+  const listener = chart.onPaint;
+  let previous = null;
+  button.disabled = true;
+  chart.onPaint = ms => {paint.push(ms);listener(ms);};
+  try {
+    for (let i=0;i<181 && rec===state.recording;i++) {
+      chart.setOffset(chart.maxOffset - (1 - Math.cos(i * .045)) * 65);
+      const time = await new Promise(requestAnimationFrame);
+      if (previous!==null) frames.push(time-previous);
+      previous=time;
+    }
+    if (rec!==state.recording) return;
+    const p95 = arr => arr.sort((a,b)=>a-b)[Math.ceil(.95*arr.length)-1];
+    element('bench-result').textContent = rec.layers.length + ' capas · ' + frames.length + ' cuadros · p95 dibujo ' +
+      milliseconds.format(p95(paint)) + ' ms · intervalo p95 ' + milliseconds.format(p95(frames)) + ' ms';
+  } finally {
+    chart.onPaint=listener; button.disabled=false;
+    if (rec===state.recording) chart.setOffset(original);
+  }
+};
 element('superimpose').addEventListener('change', event => chart.setSuperimpose(Number(event.target.value)));
 controls.navigation.addEventListener('change', () => chart.setNavigation(controls.navigation.value));
 element('draw-zone').addEventListener('click', () => {
   if (state.drawing) setDrawing(false);
-  else setDrawing(true, 'Marca dos esquinas en el panel principal.');
+  else setDrawing(true, ['horizontal','vertical','label'].includes(element('drawing-tool').value) ? 'Marca un punto en el gráfico.' : 'Marca dos puntos en el gráfico.');
 });
 element('undo-zone').addEventListener('click', () => {
+  setDrawing(false);
   state.zones.pop();
   showDrawings();
 });
+element('finish-edit').onclick=()=>setDrawing(false);
+document.addEventListener('keydown', event=>{if(event.key==='Escape' && (state.drawing || chart.editHandles)) setDrawing(false);});
 element('right-margin-mode').addEventListener('change', event => chart.setRightMarginMode(event.target.value));
 element('show-summary').addEventListener('change', event => {
   element('chart-summary').hidden = !event.target.checked;
@@ -332,6 +523,8 @@ controls.recording.addEventListener('change', async () => {
   controls.error.hidden = true;
   try {
     if (file.size > 20 * 1024 * 1024) throw new Error('La grabación supera los 20 MB.');
+    ++request;
+    element('catalog').value = element('example').value = '';
     load(readRecording(JSON.parse(await file.text())), `Archivo local · ${file.name}`);
   } catch (error) {
     put('error', error instanceof SyntaxError ? 'El archivo no contiene JSON válido.' : error.message);

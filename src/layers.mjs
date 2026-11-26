@@ -1,5 +1,7 @@
 const kinds = new Set(['line', 'step', 'scatter', 'histogram', 'area', 'segment', 'rect', 'label', 'arrow', 'heatmap', 'footprint', 'table', 'button']);
-const spans = new Set(['segment', 'rect', 'heatmap']);
+kinds.add('vertical');
+kinds.add('arrowline');
+const spans = new Set(['segment', 'rect', 'heatmap', 'arrowline']);
 const widgets = new Set(['table', 'button']);
 const isText = value => typeof value === 'string' && Boolean(value.trim());
 const isPrice = Number.isFinite;
@@ -36,7 +38,10 @@ export function readLayers(input, indices) {
       const known = indices.get(item.availableAt ?? item.time);
       const endIndex = spans.has(kind) ? indices.get(item.to) : index;
       if (index === undefined || known === undefined || known < index || endIndex === undefined || endIndex < index ||
-          (item.color !== undefined && !color(item.color))) throw new Error(`Tiempo o color inválido en ${id}.`);
+          (item.color !== undefined && !color(item.color)) ||
+          (item.alpha !== undefined && (!isPrice(item.alpha) || item.alpha < 0 || item.alpha > 1)) ||
+          [item.xOffset,item.endOffset].some(value=>value!==undefined && !isPrice(value)) ||
+          (item.size !== undefined && (!isPrice(item.size) || item.size<0))) throw new Error(`Tiempo o estilo inválido en ${id}.`);
       const mark = {...item, index, known, endIndex};
       if (widgets.has(kind)) {
         if (known <= previousWidget || (kind === 'table' && (!Array.isArray(item.rows) ||
@@ -91,7 +96,7 @@ export function visibleLayers(recording, first, last, cursor, hidden = new Set()
       const item = layer.ranges[index];
       if (item.index > last) break;
       if (item.known > cursor || item.endIndex < first) continue;
-      if (layer.kind === 'segment' && item.endIndex > cursor) {
+      if (['segment', 'arrowline'].includes(layer.kind) && item.endIndex > cursor) {
         const fraction = (cursor - item.index) / (item.endIndex - item.index);
         items.push({...item, endIndex: cursor, toValue: item.value + (item.toValue - item.value) * fraction});
       } else items.push(item);

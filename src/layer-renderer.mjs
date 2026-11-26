@@ -1,3 +1,5 @@
+const volumeFormat = new Intl.NumberFormat('es-CO', {maximumFractionDigits: 1});
+
 export function layerBounds(layers) {
   let low = Infinity;
   let high = -Infinity;
@@ -21,12 +23,23 @@ export function layerBounds(layers) {
   return [low, high];
 }
 
-export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom}) {
+export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, labelBoxes}) {
   const {items, kind, opacity, baseline} = layer;
   if (!items.length) return;
-  const color = layer.color ?? colors.signal;
+  // Keep liquidity colormaps intact. Map the producer's directional palette to the chart theme.
+  const themeColor = tint => {
+    if (!colors.neutralIndicators || kind === 'heatmap' || typeof tint !== 'string') return tint;
+    switch (tint.toLowerCase()) {
+      case '#0ecb81': case '#26a69a': case '#00c853': return colors.up;
+      case '#f6465d': case '#ef5350': case '#ff1744': return colors.down;
+      default: return tint;
+    }
+  };
+  const color = layer.tint ?? themeColor(layer.color) ?? colors.signal;
   ctx.save();
   ctx.globalAlpha = opacity;
+  ctx.lineWidth = layer.width || 1.4;
+  ctx.setLineDash(layer.dash === 'dashed' ? [5, 4] : layer.dash === 'dotted' ? [2, 3] : []);
   ctx.fillStyle = ctx.strokeStyle = color;
   if (['line', 'step', 'area'].includes(kind)) {
     let group = [];
@@ -53,8 +66,9 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom})
     flush();
   } else {
     for (const item of items) {
-      ctx.fillStyle = ctx.strokeStyle = item.color ?? color;
-      const cx = x(item.index);
+      ctx.fillStyle = ctx.strokeStyle = layer.tint ?? themeColor(item.color) ?? color;
+      ctx.globalAlpha = opacity * (item.alpha ?? 1);
+      const cx = x(item.index + (item.xOffset ?? 0));
       const cy = y(item.value);
       switch (kind) {
         case 'histogram': {
@@ -62,51 +76,104 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom})
           ctx.fillRect(cx - cell * .35, Math.min(cy, base), cell * .7, Math.max(1, Math.abs(cy - base)));
           break;
         }
+        case 'vertical':
+          ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, bottom); ctx.stroke();
+          break;
+        case 'arrowline':
         case 'segment': {
           const end = Math.min(item.endIndex, cursor);
           const fraction = item.endIndex === item.index ? 1 : (end - item.index) / (item.endIndex - item.index);
           ctx.beginPath(); ctx.moveTo(cx, cy);
-          ctx.lineTo(x(end), y(item.value + (item.toValue - item.value) * fraction)); ctx.stroke();
+          const ex = x(end + (end < cursor ? item.endOffset ?? 0 : 0)), ey = y(item.value + (item.toValue - item.value) * fraction);
+          ctx.lineTo(ex, ey); ctx.stroke();
+          if (kind === 'arrowline') {
+            const reverse = item.reverse === true;
+            const angle = Math.atan2(ey - cy, ex - cx) + (reverse ? Math.PI : 0);
+            const tx = reverse ? cx : ex, ty = reverse ? cy : ey;
+            ctx.beginPath(); ctx.moveTo(tx - 9 * Math.cos(angle - .45), ty - 9 * Math.sin(angle - .45));
+            ctx.lineTo(tx, ty); ctx.lineTo(tx - 9 * Math.cos(angle + .45), ty - 9 * Math.sin(angle + .45)); ctx.stroke();
+          }
           break;
         }
         case 'rect':
         case 'heatmap': {
           const end = x(Math.min(item.endIndex, cursor));
           const other = y(item.toValue);
-          ctx.fillRect(cx - cell / 2, Math.min(cy, other), end - cx + cell, Math.max(1, Math.abs(cy - other)));
+          const left = item.xOffset == null ? cx - cell / 2 : cx;
+          const right = end + cell * (item.endOffset ?? .5);
+          const upper = Math.max(top,Math.min(cy,other)), lower=Math.min(bottom,Math.max(cy,other));
+          if (lower < upper) break;
+          const w=Math.max(.5,right-left), h=Math.max(1,lower-upper);
+          ctx.fillRect(left,upper,w,h);
+          if (item.outline && item.outlineAlpha > 0) {
+            ctx.globalAlpha=opacity*item.outlineAlpha;ctx.strokeStyle=layer.tint ?? item.outline;
+            ctx.lineWidth=item.outlineWidth ?? 1;ctx.strokeRect(left,upper,w,h);
+          }
           break;
         }
-        case 'label':
-          ctx.font = '12px system-ui'; ctx.textAlign = 'left';
-          ctx.fillText(item.text, cx + 3, item.verticalAnchor === 'bottom' ? bottom - 8 : cy);
+        case 'label': {
+          ctx.font = '12px system-ui'; ctx.textAlign = item.align || 'left';
+          const tx=cx+(item.xOffsetPx ?? 3), ty=(item.verticalAnchor==='bottom' ? bottom-8 : cy)-(item.yOffsetPx ?? 0);
+          const w=ctx.measureText(item.text).width;
+          const l=tx-(ctx.textAlign==='center'?w/2:ctx.textAlign==='right'?w:0);
+          if (labelBoxes?.some(b=>l<b.right+3 && l+w>b.left-3 && Math.abs(ty-b.y)<13)) break;
+          labelBoxes?.push({left:l,right:l+w,y:ty});
+          ctx.fillText(item.text,tx,ty);
           break;
+        }
         case 'scatter':
         case 'arrow':
           ctx.beginPath();
-          if (kind === 'scatter') ctx.arc(cx, cy, 3, 0, 2 * Math.PI);
+          if (kind === 'scatter') {
+            const radius = (item.size ?? 6) / 2;
+            if (item.marker === 'square') ctx.rect(cx - radius, cy - radius, 2 * radius, 2 * radius);
+            else if (['triangle','inverted_triangle','diamond'].includes(item.marker)) {
+              const sign = item.marker === 'inverted_triangle' ? -1 : 1;
+              ctx.moveTo(cx, cy - sign * radius); ctx.lineTo(cx + radius, cy + (item.marker === 'diamond' ? 0 : sign * radius));
+              if (item.marker === 'diamond') ctx.lineTo(cx, cy + radius);
+              ctx.lineTo(cx - radius, cy + (item.marker === 'diamond' ? 0 : sign * radius)); ctx.closePath();
+            } else ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+          }
           else { ctx.moveTo(cx, cy - 5); ctx.lineTo(cx - 4, cy + 4); ctx.lineTo(cx + 4, cy + 4); }
-          ctx.fill();
+          if (item.hollow) ctx.stroke(); else ctx.fill();
           break;
         case 'footprint': {
-          if (cell < 12) break;
-          ctx.font = '11px system-ui'; ctx.textAlign = 'center';
+          const peak = item.levels.reduce((n, v) => Math.max(n, v.bid, v.ask), 1);
+          ctx.font = '500 11px system-ui'; ctx.textAlign = 'center';
+          if (cell >= 66 && item.levels.length && layer.numbers !== false) {
+            const highest = item.levels.reduce((n, l) => Math.max(n,l.price), -Infinity);
+            const heading = y(highest + item.tickSize / 2) - 8;
+            if (heading >= top + 5) {
+              ctx.fillStyle = colors.muted;
+              ctx.fillText('Bid', cx - cell * .25, heading);
+              ctx.fillText('Ask', cx + cell * .25, heading);
+            }
+          }
           for (const {price, bid, ask} of item.levels) {
             const center = y(price);
             if (center < top || center > bottom) continue;
             const height = Math.max(1, Math.abs(y(price + item.tickSize / 2) - y(price - item.tickSize / 2)));
-            ctx.fillStyle = colors.down; ctx.fillRect(cx - cell * .46, center - height / 2, cell * .44, height);
-            ctx.fillStyle = colors.up; ctx.fillRect(cx + cell * .02, center - height / 2, cell * .44, height);
-            if (cell >= 56 && height >= 13) {
-              ctx.fillStyle = colors.paper;
-              ctx.fillText(bid.toLocaleString('es-CO'), cx - cell * .24, center, cell * .41);
-              ctx.fillText(ask.toLocaleString('es-CO'), cx + cell * .24, center, cell * .41);
+            const rowTop = center - height / 2;
+            for (const [side, volume, tint] of [[-1, bid, layer.bidColor || colors.down], [1, ask, layer.tint || colors.up]]) {
+              ctx.globalAlpha = opacity * (.09 + .56 * volume / peak);
+              ctx.fillStyle = tint;
+              ctx.fillRect(cx + (side < 0 ? -.47 : .025) * cell, rowTop, Math.max(.5, cell * .445), Math.max(1, height - 1));
+              if (cell >= 55 && height >= 12 && layer.numbers !== false) {
+                ctx.globalAlpha = opacity; ctx.fillStyle = colors.ink;
+                ctx.fillText(volumeFormat.format(volume), cx + side * cell * .25, center, cell * .42);
+              }
+            }
+            if (price === item.poc && layer.poc !== false) {
+              ctx.globalAlpha = opacity; ctx.strokeStyle = colors.signal; ctx.lineWidth = 1;
+              ctx.strokeRect(cx - cell * .47, rowTop, cell * .94, height);
             }
           }
-          for (const [key, tint] of [['poc', colors.signal], ['vah', colors.muted], ['val', colors.muted]]) {
-            if (!Number.isFinite(item[key])) continue;
-            ctx.strokeStyle = tint;
-            ctx.beginPath(); ctx.moveTo(cx - cell * .48, y(item[key]));
-            ctx.lineTo(cx + cell * .48, y(item[key])); ctx.stroke();
+          ctx.globalAlpha = opacity;
+          for (const key of ['vah', 'val']) {
+            if (!Number.isFinite(item[key]) || layer.valueArea === false) continue;
+            ctx.strokeStyle = colors.muted;
+            ctx.beginPath(); ctx.moveTo(cx - cell * .46, y(item[key]));
+            ctx.lineTo(cx - cell * .36, y(item[key])); ctx.stroke();
           }
           break;
         }

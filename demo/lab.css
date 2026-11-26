@@ -1,34 +1,42 @@
 :root {
-  color-scheme: light dark;
-  --bg: #f4f3ed;
-  --paper: #fffefb;
-  --ink: #172c2a;
-  --muted: #536864;
-  --line: #dce3dd;
-  --accent: #135b50;
-  --tint: #e6f1ec;
-  --up: #187b63;
-  --down: #a64136;
-  --signal: #345e91;
-  font-family: system-ui, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #17221f;
-    --paper: #202e2a;
-    --ink: #f0f6f0;
-    --muted: #b2c6be;
-    --line: #3b4e47;
-    --accent: #a5ddca;
-    --tint: #2d463f;
-    --up: #6dd3ae;
-    --down: #fa9d91;
-    --signal: #a2c7f6;
-  }
+  color-scheme: dark;
+  --bg: #121419;
+  --paper: #1b1e25;
+  --ink: #e6e8ee;
+  --muted: #a6adba;
+  --line: #343945;
+  --accent: #bbcae2;
+  --tint: #313744;
+  --up: #b2c4db;
+  --down: #8b778e;
+  --signal: #dda867;
+  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; }
+dialog { width:min(380px,94vw); color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:18px; box-shadow:0 18px 64px #0005; }
+dialog::backdrop { background:#0c101788; }
+dialog header, #editor-fields label, .layer-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+dialog header { margin-bottom:10px; }
+#editor-fields { display:grid; }
+#editor-fields label { padding:8px 0; border-top:1px solid var(--line); font-size:.88rem; }
+#editor-fields input[type=color] { width:52px; height:30px; border:0; background:transparent; }
+#editor-fields input[type=number] { width:6em; }
+input { accent-color:var(--accent); }
+.drawing-picker,.study-picker { display:inline-flex; align-items:center; gap:5px; }
+#catalog { max-width:170px; }
+.layer-row label { min-width:0; overflow-wrap:anywhere; }
+.layer-row button { min-height:30px; padding:2px 8px; font-size:.8rem; }
+.flow-key { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); font-size:.8rem; padding:6px 4px; }
+#footprint-detail { margin:10px 0; max-height:240px; overflow:auto; }
+#footprint-detail table { border-collapse:collapse; width:100%; font-size:.82rem; font-variant-numeric:tabular-nums; }
+#footprint-detail td,#footprint-detail th { text-align:right; padding:3px 6px; }
+#footprint-detail tr[data-poc=true] { background:var(--tint); color:var(--accent); }
+#footprint-detail caption { text-align:left; padding:6px 0; }
+.plot-bar { border-bottom:1px solid var(--line); padding-bottom:8px; }
+#chart { height:clamp(365px,52vh,650px); touch-action:none; }
+@media (max-width:730px) { #chart {height:clamp(340px,52svh,540px)} .plot-bar {justify-content:flex-start;} }
+
 [hidden] { display: none !important; }
 body { margin: 0; color: var(--ink); background: var(--bg); }
 h1, h2, p, dl { margin: 0; }

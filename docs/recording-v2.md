@@ -27,7 +27,8 @@ La V2 conserva `symbol`, `timeframe`, `priceDigits`, `events` e `indicatorReadou
 | Tipo de capa | Campos del objeto además de `time` y `availableAt` |
 | --- | --- |
 | `line`, `step`, `scatter`, `histogram`, `area`, `arrow` | `value` |
-| `segment`, `rect`, `heatmap` | `value`, `to`, `toValue` |
+| `segment`, `rect`, `heatmap`, `arrowline` | `value`, `to`, `toValue`. Los campos opcionales `xOffset` y `endOffset` desplazan el extremo en fracciones de una barra. Una celda L2 puede incluir `volume` y `side`. |
+| `vertical` | `value` ancla el punto de edición. La línea recorre su panel a la hora indicada. |
 | `label` | `value`, `text`, `verticalAnchor` opcional con valor `bottom` |
 | `footprint` | `tickSize`, `levels` con `price`, `bid`, `ask`. Puede incluir `poc`, `vah`, `val`. |
 | `table` | `rows` como lista de filas de texto. |

@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>ChartTropy · Banco de pruebas</title>
   <link rel="stylesheet" href="./lab.css">
+  <script type="application/json" id="catalog-data"></script>
   <script defer src="./bootstrap.js"></script>
 </head>
 <body>
@@ -27,7 +28,7 @@
         <h1 id="instrument">EUR/USD · M1</h1>
       </div>
       <label class="file-button">Abrir grabación<input id="recording" type="file" accept=".json,application/json"></label>
-      <label class="navigation">Ejemplo<select id="example"><option value="price">Precio y estrategia</option><option value="analysis">Patrimonio y análisis</option></select></label>
+      <label class="navigation">Ejemplo<select id="example"><option value="price">Precio y estrategia</option><option value="analysis">Patrimonio y análisis</option><option value="Heatmap">Liquidez L2 · Heatmap</option><option value="Footprint">Footprint · Bid × Ask</option><option value="stress">Carga combinada</option><option value="dense">Carga máxima</option></select></label>
     </div>
     <p id="error" class="error" role="alert" hidden></p>
     <div class="toolbar">
@@ -46,13 +47,16 @@
     <div class="workspace">
       <section class="plot" aria-label="Gráfico y controles">
         <div class="plot-bar">
-          <span>Precio</span>
+          <label class="study-picker">Indicadores <select id="catalog"><option value="">Catálogo TradeTropy</option></select></label>
           <div role="group" aria-label="Vista del gráfico" class="zoom">
             <button type="button" id="zoom-out" aria-label="Alejar gráfico">−</button>
             <button type="button" id="zoom-in" aria-label="Ampliar gráfico">+</button>
             <button type="button" id="latest">Última vela</button>
-            <button type="button" id="draw-zone" aria-pressed="false">Dibujar zona</button>
-            <button type="button" id="undo-zone" hidden>Quitar zona</button>
+            <label class="drawing-picker">Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
+            <input id="drawing-text" aria-label="Texto de la etiqueta" value="Nota" maxlength="80" hidden>
+            <button type="button" id="draw-zone" aria-pressed="false">Dibujar</button>
+            <button type="button" id="undo-zone" hidden>Deshacer dibujo</button>
+            <button type="button" id="finish-edit" hidden>Terminar</button>
           </div>
         </div>
         <p id="drawing-status" class="source" aria-live="polite" hidden></p>
@@ -67,6 +71,8 @@
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
         </div>
+        <div id="orderflow-key" class="flow-key" hidden></div>
+        <div id="benchmark" class="flow-key" hidden><button type="button" id="run-bench">Medir 180 cuadros</button><output id="bench-result" aria-live="polite"></output></div>
         <div id="transport" class="transport">
           <div class="step-buttons" role="group" aria-label="Controles del reloj">
             <button type="button" id="previous" aria-label="Vela anterior">←</button>
@@ -81,6 +87,7 @@
             <details id="chart-settings" class="margin-settings">
               <summary>Configuración</summary>
               <div class="settings-panel">
+                <button type="button" id="appearance">Apariencia y cursor</button>
                 <label>Margen derecho<select id="right-margin-mode"><option value="end">Solo al final</option><option value="always">Siempre</option></select></label>
                 <label>Marco superior<select id="superimpose"><option value="0">Oculto</option><option value="300000">5 minutos</option><option value="3600000">1 hora</option></select></label>
                 <div class="margin-fields" aria-label="Márgenes en píxeles">
@@ -101,14 +108,19 @@
         <h2>Vela seleccionada</h2>
         <p id="selected-time" class="selected-time"></p>
         <dl id="ohlc" class="ohlc"></dl>
+        <div id="footprint-detail" hidden></div>
         <div class="events-header"><h2>Eventos</h2><span id="event-count"></span></div>
         <ul id="events" class="events" aria-live="polite"></ul>
-        <details id="layer-options" hidden><summary>Capas visibles</summary><div id="layer-toggles"></div></details>
+        <details id="layer-options" open hidden><summary>Indicadores y dibujos</summary><div id="layer-toggles"></div></details>
         <label class="jump" for="jump-event">Ir a un evento reciente
           <select id="jump-event"><option value="">Elige un evento visible</option></select>
         </label>
       </aside>
     </div>
   </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog"><header><h2 id="editor-title"></h2><button aria-label="Cerrar configuración" value="close">×</button></header></form>
+    <div id="editor-fields"></div>
+  </dialog>
 </body>
 </html>

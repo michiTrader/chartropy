@@ -8,12 +8,20 @@ const labelFont = '600 12px system-ui, sans-serif';
 const axisTime = new Intl.DateTimeFormat('es-CO', {timeZone: 'UTC', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
 
 export class CandleChart {
-  constructor(canvas, {onSelect, onHover, onPaint, margins = {}, rightMarginMode = 'end'} = {}) {
+  constructor(canvas, {onSelect, onHover, onPaint, onConfigure, margins = {}, rightMarginMode = 'end'} = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', {alpha: false});
     this.onSelect = onSelect;
     this.onHover = onHover;
     this.onPaint = onPaint;
+    this.onConfigure = onConfigure;
+    this.editHandles = null;
+    this.crosshair = 'free';
+    this.priceTag = true;
+    this.showWicks = true;
+    this.showGrid = true;
+    this.bodyWidth = .69;
+    this.layerStyles = new Map();
     this.pointers = new Map();
     this.span = 70;
     this.offset = 0;
@@ -22,7 +30,7 @@ export class CandleChart {
     this.style = 'candle';
     this.hiddenLayers = new Set();
     this.superimpose = 0;
-    this.colors = {};
+    this.colors = {neutralIndicators:true};
     this.margins = {left: 0, right: 40, top: 0, bottom: 0};
     this.rightMarginMode = rightMarginMode === 'always' ? 'always' : 'end';
     this.followEnd = true;
@@ -55,6 +63,8 @@ export class CandleChart {
       this.range = null;
       this.span = 70;
       this.hiddenLayers.clear();
+      this.layerStyles?.clear();
+      this.lastTap = null;
     }
     this.setCount(count, preserveView ? this.followEnd : true);
   }
@@ -123,6 +133,16 @@ export class CandleChart {
     this.schedule();
   }
 
+  setLayerStyle(id, style) {
+    this.layerStyles.set(id, {...this.layerStyles.get(id), ...style});
+    this.schedule();
+  }
+
+  focusFootprint() {
+    this.span = Math.max(2, Math.floor(this.plotFrame().width / 92));
+    this.setOffset(this.maxOffset);
+  }
+
   refreshTheme() {
     const styles = getComputedStyle(this.canvas);
     for (const key of ['paper', 'ink', 'muted', 'line', 'up', 'down', 'signal', 'selection']) {
@@ -143,7 +163,7 @@ export class CandleChart {
   }
 
   zoom(factor, fraction = .5, initialSpan = this.span, anchor = this.offset + fraction * this.span) {
-    const span = clamp(initialSpan * factor, 4, Math.max(160, Math.min(this.count, 800)));
+    const span = clamp(initialSpan * factor, 2, Math.max(160, Math.min(this.count, 800)));
     this.span = this.navigation === 'bars' ? Math.round(span) : span;
     this.setOffset(anchor - fraction * this.span);
   }
@@ -164,7 +184,16 @@ export class CandleChart {
     const index = point && this.frame ? this.indexAt(point) : -1;
     if (index === -1 && this.hoverIndex == null) return;
     this.hoverIndex = index === -1 ? null : index;
-    this.onHover?.(index === -1 ? null : {index, ...point, layers: this.layerReadouts(index)});
+    this.hoverPoint = index === -1 ? null : point;
+    let liquidity = [];
+    const pane = this.hitPanels?.[0];
+    if (pane && index >= 0 && point.y <= pane.bottom) {
+      const price = (point.y-pane.y(0))/(pane.y(1)-pane.y(0));
+      liquidity = pane.layers.filter(l=>l.kind==='heatmap').flatMap(layer=>layer.items
+        .filter(i=>i.index<=index && i.endIndex>=index && i.value<=price && price<i.toValue && Number.isFinite(i.volume))
+        .map(i=>({side:i.side,volume:i.volume,price:(i.value+i.toValue)/2})));
+    }
+    this.onHover?.(index === -1 ? null : {index, ...point, liquidity, layers: this.layerReadouts(index)});
     this.schedule();
   }
 
@@ -185,9 +214,9 @@ export class CandleChart {
   onWheel(event) {
     if (!this.frame || event.ctrlKey || event.metaKey) return;
     const {x} = this.position(event);
-    if (x < this.frame.left || x > this.frame.right || (!event.shiftKey && !event.deltaX)) return;
+    if (x < this.frame.left || x > this.frame.right) return;
     event.preventDefault();
-    if (event.shiftKey) this.zoom(Math.exp(clamp(event.deltaY, -120, 120) * .003), clamp((x - this.frame.left) / this.frame.width, 0, 1));
+    if (event.shiftKey || Math.abs(event.deltaY) >= Math.abs(event.deltaX)) this.zoom(Math.exp(clamp(event.deltaY * (event.deltaMode === 1 ? 16 : 1), -120, 120) * .003), clamp((x - this.frame.left) / this.frame.width, 0, 1));
     else this.setOffset(this.offset + event.deltaX / this.frame.cell);
   }
 
@@ -197,6 +226,13 @@ export class CandleChart {
     if (point.x < this.frame.left || point.x > this.frame.right ||
         point.y < this.frame.top || point.y > this.frame.bottom) return;
     this.inspect(null);
+    const handle = this.editHandles?.positions?.find(h=>Math.hypot(point.x-h.x,point.y-h.y) <= 12);
+    if (handle && !this.pointers.size) {
+      this.dragHandle = {handle, pointer:event.pointerId, point};
+      this.canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (this.dragHandle) return;
     this.pointers.set(event.pointerId, point);
     this.canvas.setPointerCapture(event.pointerId);
     this.anchorGesture();
@@ -216,6 +252,9 @@ export class CandleChart {
   onPointerMove(event) {
     if (!this.frame) return;
     const point = this.position(event);
+    if (this.dragHandle?.pointer === event.pointerId) {
+      this.dragHandle.point = point; this.schedule(); return;
+    }
     if (!this.pointers.has(event.pointerId)) {
       if (!this.pointers.size && event.pointerType !== 'touch') this.inspect(point);
       return;
@@ -236,6 +275,13 @@ export class CandleChart {
   }
 
   onPointerUp(event, allowSelect = true) {
+    if (this.dragHandle?.pointer === event.pointerId) {
+      const {handle} = this.dragHandle; this.dragHandle = null;
+      const point = this.position(event), index = this.indexAt(point), pane = this.priceArea;
+      if (allowSelect && index >= 0 && point.y >= pane.top && point.y <= pane.bottom)
+        this.editHandles?.move(handle.key, this.recording.times[index], pane.high - (point.y-pane.top)*(pane.high-pane.low)/(pane.bottom-pane.top));
+      this.schedule(); return;
+    }
     if (!this.pointers.has(event.pointerId)) return;
     const point = this.position(event);
     const select = allowSelect && this.pointers.size === 1 && !this.gesture.moved &&
@@ -251,6 +297,12 @@ export class CandleChart {
         const value = point.y >= top && point.y <= bottom
           ? high - (point.y - top) * (high - low) / (bottom - top) : null;
         this.onSelect?.(index, {value});
+        const now = performance.now();
+        const last = this.lastTap;
+        if (last && now - last.time < 420 && Math.hypot(last.x - point.x, last.y - point.y) < 12) {
+          this.onConfigure?.(this.hitTarget(index, point));
+          this.lastTap = null;
+        } else this.lastTap = {...point, time: now};
       }
       this.inspect(point);
     }
@@ -308,10 +360,12 @@ export class CandleChart {
     this.frame = this.plotFrame();
     const {left, right, axisRight, top, bottom, cell} = this.frame;
     const cursor = this.count - 1;
-    const layers = visibleLayers(this.recording, first, last, cursor, this.hiddenLayers);
+    const layers = visibleLayers(this.recording, first, last, cursor, this.hiddenLayers)
+      .map(layer => Object.assign(layer, this.layerStyles?.get(layer.id)));
+    this.hitPanels = [];
     const main = layers.filter(layer => layer.panel === 'main');
     const extra = panels.slice(1).filter(panel => layers.some(layer => layer.panel === panel.id));
-    const panelHeight = extra.length ? Math.min(96, (bottom - top) * .55 / extra.length) : 0;
+    const panelHeight = extra.length ? Math.min(155, (bottom - top) * (extra.length === 1 ? .33 : .55) / extra.length) : 0;
     const mainBottom = bottom - panelHeight * extra.length;
     const larger = higherCandles(candles, first, last, cursor, this.superimpose);
     this.range = (dragging && this.gesture.range) || this.priceRange(first, last, levels, main, larger);
@@ -327,17 +381,20 @@ export class CandleChart {
       levelLabels[0].labelY = middle - 11;
       levelLabels[1].labelY = middle + 11;
     }
-    this.axes({first, last, x, y, low, high}, times, levelLabels);
+    const reserved = [...levelLabels];
+    if (this.priceTag && candles[cursor] && last === cursor) reserved.push({labelY:y(candles[cursor].close)});
+    this.axes({first, last, x, y, low, high}, times, reserved);
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(left, top, right - left, mainBottom - top);
     ctx.clip();
     if (this.selected >= first && this.selected <= last) {
-      ctx.fillStyle = colors.selection;
-      ctx.fillRect(x(this.selected) - cell / 2, top, cell, mainBottom - top);
+      ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = colors.selection;
+      ctx.fillRect(x(this.selected) - cell / 2, top, cell, mainBottom - top); ctx.restore();
     }
-    const geometry = {x, y, cell, cursor, colors, top, bottom: mainBottom};
+    const geometry = {x, y, cell, cursor, colors, top, bottom: mainBottom, left, right, labelBoxes:[]};
+    this.hitPanels.push({...geometry, layers: main});
     for (const layer of main) if (layer.placement === 'below') drawLayer(ctx, layer, geometry);
     ctx.save();
     ctx.globalAlpha = .23;
@@ -350,7 +407,8 @@ export class CandleChart {
         (bar.last - bar.first + .96) * cell, Math.max(1, Math.abs(y(bar.open) - y(bar.close))));
     }
     ctx.restore();
-    const body = Math.max(1, cell * .69);
+    const footprint = main.some(layer => layer.kind === 'footprint' && layer.items.length);
+    const body = footprint ? Math.max(1, Math.min(3, cell * .1)) : Math.max(1, cell * (this.bodyWidth ?? .69));
     if (candles.length && this.style === 'line') {
       ctx.strokeStyle = colors.signal;
       ctx.beginPath();
@@ -373,12 +431,7 @@ export class CandleChart {
       this.line(left, y(event.price), right, y(event.price), event.kind === 'stop' ? colors.down : colors.up);
       ctx.setLineDash([]);
     }
-    if (this.hoverIndex != null && this.hoverIndex >= first && this.hoverIndex <= last) {
-      const center = x(this.hoverIndex);
-      ctx.setLineDash([3, 3]);
-      this.line(center, top, center, bottom, colors.muted);
-      ctx.setLineDash([]);
-    }
+
     ctx.restore();
     extra.forEach(({id, name}, index) => {
       const panelTop = mainBottom + panelHeight * index;
@@ -388,15 +441,12 @@ export class CandleChart {
       const [min, max] = bounds[0] === Infinity ? [0, 1] : bounds;
       const margin = (max - min) * .08 || Math.abs(max) * .01 || 1;
       const scale = value => panelTop + (max + margin - value) * panelHeight / (max - min + margin * 2);
+      this.hitPanels.push({...geometry, y: scale, top: panelTop, bottom: panelBottom, layers: contents});
       this.line(left, panelTop, axisRight, panelTop, colors.line);
       ctx.save();
       ctx.beginPath(); ctx.rect(left, panelTop, right - left, panelHeight); ctx.clip();
       for (const layer of contents) drawLayer(ctx, layer, {...geometry, y: scale, top: panelTop, bottom: panelBottom});
-      if (this.hoverIndex != null && this.hoverIndex >= first && this.hoverIndex <= last) {
-        ctx.setLineDash([3, 3]);
-        this.line(x(this.hoverIndex), panelTop, x(this.hoverIndex), panelBottom, colors.muted);
-        ctx.setLineDash([]);
-      }
+
       ctx.fillStyle = colors.ink; ctx.font = axisFont; ctx.textAlign = 'left';
       ctx.fillText(name, left + 5, panelTop + 10);
       ctx.restore();
@@ -409,12 +459,71 @@ export class CandleChart {
       this.line(right, priceY, axisRight + 2, labelY, color);
       this.priceLabel(axisRight + 2, labelY, this.priceFormat.format(event.price), color);
     }
+    this.drawCursor(x, y, first, last);
+    if (this.editHandles && main.some(l=>l.id===this.editHandles.id && l.items.length)) {
+      this.editHandles.positions = [];
+      for (const [key, anchor] of this.editHandles.anchors.entries()) {
+        const i = times.indexOf(anchor.time);
+        if (i < first || i > last) continue;
+        const p = this.dragHandle?.handle.key === key ? this.dragHandle.point : {x:x(i), y:y(anchor.value)};
+        this.editHandles.positions.push({...p,key});
+        ctx.beginPath(); ctx.arc(p.x,p.y,5,0,Math.PI*2); ctx.fillStyle=colors.paper;ctx.fill();
+        ctx.strokeStyle=colors.signal;ctx.lineWidth=2;ctx.stroke(); ctx.lineWidth=1;
+      }
+    }
+  }
+
+  hitTarget(index, point) {
+    const pane = this.hitPanels.find(p => point.y >= p.top && point.y <= p.bottom);
+    if (!pane) return null;
+    const candle = this.recording.candles[index];
+    const bodyHit = pane.layers.some(l=>l.kind==='footprint' && l.items.length) ? 3 : Math.max(3,pane.cell*.35);
+    if (pane === this.hitPanels[0] && candle && Math.abs(point.x - pane.x(index)) <= bodyHit
+        && point.y >= pane.y(candle.high) - 3 && point.y <= pane.y(candle.low) + 3) return 'candles';
+    for (const layer of [...pane.layers].reverse()) {
+      for (const item of layer.items) {
+        if (item.index > index || item.endIndex < index) continue;
+        if (layer.kind === 'footprint' && item.levels.some(l => Math.abs(point.y - pane.y(l.price)) <= Math.max(4, Math.abs(pane.y(l.price + item.tickSize / 2) - pane.y(l.price))))) return layer.id;
+        if (layer.kind === 'vertical' && Math.abs(pane.x(index) - point.x) <= 6) return layer.id;
+        const fraction = (index - item.index) / (item.endIndex - item.index || 1);
+        const ordinate = ['segment','arrowline'].includes(layer.kind) ? item.value + fraction * (item.toValue - item.value) : item.value;
+        const a = pane.y(ordinate);
+        const b = ['rect', 'heatmap'].includes(layer.kind) ? pane.y(item.toValue) : a;
+        if (point.y >= Math.min(a, b) - 6 && point.y <= Math.max(a, b) + 6) return layer.id;
+      }
+    }
+    return null;
+  }
+
+  drawCursor(x, y, first, last) {
+    const {ctx, colors, frame, hoverPoint: point, hoverIndex: i} = this;
+    const bar = this.recording.candles[this.count - 1];
+    if (this.priceTag && bar && first <= this.count - 1 && last >= this.count - 1) {
+      this.priceLabel(frame.axisRight + 2, y(bar.close), this.priceFormat.format(bar.close), bar.close >= bar.open ? colors.up : colors.down);
+    }
+    if (!point || this.crosshair === 'off' || i < first || i > last) return;
+    const pane = this.hitPanels.find(p => p.top <= point.y && p.bottom >= point.y);
+    if (!pane) return;
+    const snapped = this.crosshair === 'snap';
+    const cx = snapped ? x(i) : point.x;
+    const cy = snapped && pane === this.hitPanels[0] && this.recording.candles[i] ? y(this.recording.candles[i].close) : point.y;
+    const color = this.cursorColor || colors.muted;
+    ctx.setLineDash([3, 4]);
+    this.line(cx, frame.top, cx, frame.bottom, color);
+    this.line(frame.left, cy, frame.axisRight, cy, color);
+    ctx.setLineDash([]);
+    const value = (cy - pane.y(0)) / (pane.y(1) - pane.y(0));
+    if (this.priceTag) this.priceLabel(frame.axisRight + 2, cy, this.priceFormat.format(value), color);
+    const label = axisTime.format(this.recording.times[i]);
+    ctx.font = axisFont;
+    const w = ctx.measureText(label).width + 10;
+    this.priceLabel(clamp(cx - w / 2, frame.left, frame.right - w), frame.bottom + 17, label, color);
   }
 
   drawCandle({open, high, low, close}, center, y, body) {
     const {ctx, colors} = this;
     const color = close >= open ? colors.up : colors.down;
-    if (this.style !== 'line') this.line(center, y(high), center, y(low), color);
+    if (this.style === 'bar' || (this.style === 'candle' && this.showWicks !== false)) this.line(center, y(high), center, y(low), color);
     if (this.style === 'candle') {
       ctx.fillStyle = color;
       ctx.fillRect(center - body / 2, y(Math.max(open, close)), body, Math.max(1, Math.abs(y(open) - y(close))));
@@ -461,7 +570,7 @@ export class CandleChart {
     for (let row = 0; row <= 5; row++) {
       const price = high - (high - low) * row / 5;
       const position = y(price);
-      this.line(left, position, axisRight, position, colors.line);
+      if (this.showGrid !== false) this.line(left, position, axisRight, position, colors.line);
       if (levelLabels.every(label => Math.abs(label.labelY - position) >= 16)) {
         ctx.fillText(this.priceFormat.format(price), axisRight + 7, position);
       }
@@ -473,7 +582,7 @@ export class CandleChart {
     for (let index = Math.ceil(first / step) * step; index <= last; index += step) {
       const center = x(index);
       if (center < left || center > right) continue;
-      this.line(center, top, center, bottom, colors.line);
+      if (this.showGrid !== false) this.line(center, top, center, bottom, colors.line);
       const label = axisTime.format(times[index]);
       const half = ctx.measureText(label).width / 2;
       if (center - half >= Math.max(left, previousRight + 8) && center + half <= right) {

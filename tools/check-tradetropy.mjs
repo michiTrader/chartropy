@@ -13,7 +13,9 @@ const checked = [];
 try {
   for (const [name, status] of Object.entries(manifest)) {
     if (status.state !== 'exported') continue;
-    const recording = readRecording(json(name));
+    const raw = json(name);
+    const recording = readRecording(raw);
+    if (raw.parameterPreset) readRecording({...raw, layers:raw.parameterPreset.layers});
     for (const width of [390, 1152]) {
       let paths = 0;
       const ctx = new Proxy({}, {get(store, key) {
@@ -32,6 +34,11 @@ try {
       chart.span = hasFootprint ? 4 : recording.times.length;
       chart.setOffset(chart.maxOffset);
       chart.draw();
+      if (name === 'MarketSessions') {
+        const high = Math.max(...recording.candles.map(bar=>bar.high));
+        const low = Math.min(...recording.candles.map(bar=>bar.low));
+        assert.ok(chart.range[1]-chart.range[0] < 2*(high-low), 'Las bandas de sesión deformaron la escala del precio.');
+      }
       const renderedWithLayers = paths;
       chart.hiddenLayers = new Set(recording.layers.map(layer => layer.id));
       paths = 0;

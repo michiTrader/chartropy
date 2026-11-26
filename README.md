@@ -4,9 +4,10 @@ Motor de gráficos financieros para navegador, con Canvas 2D. El banco de prueba
 
 ## Abrir el banco
 
-Desde la raíz de ChartTropy, genera la vista autónoma:
+Desde la raíz de ChartTropy, genera el catálogo con TradeTropy y NumPy instalados. El segundo comando empaqueta el catálogo y el motor para abrirlos también sin conexión.
 
 ```powershell
+python tools/export-tradetropy.py
 python tools/export-demo.py
 ```
 
@@ -16,7 +17,11 @@ Abre `dist/ChartTropy.html` en el navegador. Incluye el motor, los estilos y un 
 
 Al señalar o tocar una vela aparece su etiqueta. El resumen plegable sigue la vela inspeccionada y muestra el símbolo, la temporalidad, los precios OHLC y los valores de indicadores disponibles. Ambos elementos se ajustan desde **Configuración**.
 
-Para editar el código con un servidor local, ejecuta `python -m http.server 8764 --bind 127.0.0.1` desde la raíz y abre [el banco de pruebas](http://127.0.0.1:8764/demo/).
+**Ejemplo** permite explorar el libro L2, un footprint con volumen por precio y dos escenarios de carga. En la vista de footprint, cada vela muestra ventas a la izquierda y compras a la derecha. Toca la vela para ver todos los niveles y el delta en la tabla. La rueda amplía alrededor del cursor, el gesto de pinza cambia el zoom y el arrastre recorre el histórico.
+
+**Ajustar** abre el estilo y las entradas disponibles de una capa. Un doble clic o doble toque sobre la vela abre la paleta del gráfico. En **Dibujo**, elige la herramienta y pulsa **Dibujar**. Para mover sus anclas, abre **Ajustar → Mover puntos en el gráfico**.
+
+El archivo autónomo incluye períodos editables para cinco estudios locales y variantes precalculadas para 43 indicadores del catálogo actual. Para recalcular otras entradas sobre el mismo mercado sintético con el Python de TradeTropy, ejecuta `python tools/workbench.py --port 0` desde la raíz y abre la dirección local que imprime. Las grabaciones importadas conservan los valores enviados por su productor.
 
 ## Grabación v1
 

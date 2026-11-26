@@ -8,10 +8,10 @@ Inventario obtenido el 26 de noviembre de 2026 del módulo público `tradetropy.
 | --- | --- |
 | Velas, barras OHLC y línea de cierres | Disponibles en el banco. Comprobar precio, tiempo, zoom, márgenes, navegación suave o por vela y eventos al avanzar o retroceder. |
 | Series, histogramas y paneles | V2 admite línea, escalón, dispersión, histograma y área. El ejemplo Patrimonio muestra dos paneles sincronizados sin velas. |
-| Dibujos y etiquetas | V2 admite segmentos, zonas rectangulares, puntos, flechas y etiquetas por tiempo y precio. El banco permite crear y quitar zonas. Verificada la aparición al llegar a `availableAt` y el retroceso. La edición mediante tiradores de las figuras importadas queda pendiente. |
+| Dibujos y etiquetas | Zonas, tendencias, horizontales, verticales, flechas dirigidas, Fibonacci y texto. Los dibujos creados en el banco tienen estilo editable y puntos que se pueden mover. Las primitivas de indicadores importados conservan las coordenadas de origen. |
 | Tablas, botones y ventanas | V2 admite controles encima del gráfico, acoplados debajo y en ventanas móviles. El banco incluye una tabla de estado y un botón de navegación. |
 | Marcos superiores y `superimpose` | Disponible en el banco. Prueba de agregación causal con huecos. La vela superior abierta se forma con las subvelas disponibles. |
-| Heatmap | Exportado desde `Heatmap.draw()` de TradeTropy con un libro sintético reproducible. Probado el render de 5.372 objetos de liquidez y niveles en la grabación completa. Pendiente compararlo con el gráfico original bajo actualización L2 real. |
+| Heatmap | Libro L2 sintético con órdenes persistentes. Comparamos las 4.316 celdas con los rectángulos de TradeTropy en precio, tiempo, color y opacidad. |
 | Footprint y perfiles de volumen | Exportados desde los cálculos de TradeTropy. ChartTropy dibuja bid/ask y sus etiquetas según zoom, marca POC/VAH/VAL y muestra volumen y delta en el hover. Pendiente comparar el comportamiento con un feed real. |
 | Grabaciones | V1 disponible. V2 añade series, controles y paneles con tiempo de disponibilidad. El banco muestra histórico y replay de las mismas grabaciones. |
 
@@ -22,11 +22,13 @@ Desde la raíz de ChartTropy, con TradeTropy y NumPy instalados en el Python que
 ```sh
 python tools/export-tradetropy.py
 node tools/check-tradetropy.mjs
+python tools/check-orderflow.py
+node --test
 ```
 
 El exportador crea una grabación por caso y un `manifest.json` en `dist/tradetropy`. Abre el JSON desde el banco. En **Histórico** puedes ver todas las capas exportadas por cálculo de lote. El exportador marca esa salida con la hora del último dato del lote, para evitar atribuir a una vela una figura calculada con observaciones posteriores. Las grabaciones incrementales que entrega un productor pueden usar un `availableAt` por observación.
 
-Resultado con el TradeTropy disponible en la máquina el 26 de noviembre de 2026: **92 de 95 indicadores y un caso de footprint** pasaron la carga y el render. Los 93 casos se abrieron también en Brave con 390 px y toque emulado. **DEMA, TEMA y MassIndex** devolvieron series sin valores finitos con parámetros habituales. Se reprodujo con 540 velas sintéticas y con las primeras 540 velas del conjunto BTC/USD incluido en TradeTropy. Hace falta una salida válida de TradeTropy para comprobar su representación. La comparación visual píxel a píxel entre los dos motores, las pruebas con un feed real y la comprobación en equipos Android e iOS reales siguen pendientes.
+El catálogo contiene 95 indicadores y un caso adicional de footprint. El productor TradeTropy entregó valores para 92 indicadores y para el footprint. DEMA, TEMA y MassIndex devolvieron NaN con sus parámetros habituales en dos muestras de 540 velas. ChartTropy incluye sus fórmulas locales con calentamiento probado sobre series de resultado conocido. En las grabaciones L2 se verifica la geometría de cada celda y en los 540 footprints se comprueban los volúmenes bid/ask por precio y el POC. Sigue pendiente una comparación visual completa de cada indicador contra el motor original, la ejecución sostenida con un feed de mercado y la validación en dispositivos físicos Android e iOS.
 
 ## Inventario por familia
 
