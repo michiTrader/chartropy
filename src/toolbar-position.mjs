@@ -1,7 +1,7 @@
 export function positionToolbar(rail, container, handle, onPlacement) {
   const positions = ['side','above','floating'];
   let origin={x:12,y:64};
-  let drag;
+  let drag, activePlacement;
   function place(x,y) {
     const maxX=Math.max(0,container.clientWidth-rail.offsetWidth);
     const maxY=Math.max(0,container.clientHeight-rail.offsetHeight);
@@ -11,6 +11,7 @@ export function positionToolbar(rail, container, handle, onPlacement) {
   }
   function set(placement) {
     if (!positions.includes(placement)) return;
+    activePlacement=placement;
     container.dataset.tools=placement;
     if (placement==='floating') place(origin.x,origin.y);
     onPlacement?.(placement);
@@ -37,7 +38,7 @@ export function positionToolbar(rail, container, handle, onPlacement) {
     place(origin.x+offset[0],origin.y+offset[1]);
   };
   new ResizeObserver(()=>{
-    if (container.dataset.tools==='floating') place(origin.x,origin.y);
+    if (activePlacement==='floating' && !rail.hidden) place(origin.x,origin.y);
   }).observe(container);
   return set;
 }

@@ -28,6 +28,7 @@ La V2 conserva `symbol`, `timeframe`, `priceDigits`, `events` e `indicatorReadou
 | --- | --- |
 | `line`, `step`, `scatter`, `histogram`, `area`, `arrow` | `value` |
 | `segment`, `rect`, `heatmap`, `arrowline` | `value`, `to`, `toValue`. Los campos opcionales `xOffset` y `endOffset` desplazan el extremo en fracciones de una barra. Una celda L2 puede incluir `volume` y `side`. |
+| `figure` | `tool`, `vertices`, `to`, `value` y `toValue`. Cada vértice indica `time`, `value` y un `xOffset` opcional. `text` puede guardar el contenido de una anotación. |
 | `vertical` | `value` ancla el punto de edición. La línea recorre su panel a la hora indicada. |
 | `label` | `value`, `text`, `verticalAnchor` opcional con valor `bottom` |
 | `footprint` | `tickSize`, `levels` con `price`, `bid`, `ask`. Puede incluir `poc`, `vah`, `val`. |
@@ -43,6 +44,8 @@ Un pivote confirmado puede declarar `pivot: true`. Sus puntos guardan la vela de
 Los segmentos aceptan `extend: 'forward' | 'backward' | 'both'` para extender sus extremos hasta el borde visible. Sin ese campo, el segmento termina en sus anclas. `cross: true` añade una vertical por el ancla inicial. Una polilínea manual se representa mediante varios segmentos de la misma capa.
 
 El motor expone `chart.setCursor({mode, touch, movement, speed, lift, snap})` y `chart.setPriceAxis({width, gap})`. `width: 0` usa el ancho calculado a partir de las etiquetas. `gap` añade espacio exterior al eje, separado de los márgenes internos del gráfico. Ambos objetos también se pueden pasar como `cursor` y `priceAxis` al constructor.
+
+Para una figura local, `drawingFigure(tool, anchors, availableAt, text)` devuelve sus datos de capa. Usa `drawingCatalog` para descubrir las herramientas y sus anclas. `visibility` admite rangos por unidad de temporalidad. `setTimelineMarkers` recibe marcadores con `time` y `label`, y el motor llama a `onTimelineMarker` al tocarlos. La aplicación que integra el gráfico suministra su contenido.
 
 ## Flujos
 

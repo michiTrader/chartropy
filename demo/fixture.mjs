@@ -14,7 +14,7 @@ export function exampleRecording() {
   for (let index = 0; index < length; index++) {
     const open = close;
     close = open + (random() - 0.5) * .00055 + (1.0845 - open) * .04;
-    candles.push({time: start + index * 60_000, open, close,
+    candles.push({time: start + index * 60_000, open, close, volume:30+index*71%460,
       high: Math.max(open, close) + random() * .00015,
       low: Math.min(open, close) - random() * .00015});
   }

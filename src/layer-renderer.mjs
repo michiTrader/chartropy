@@ -1,3 +1,5 @@
+import {drawCap,drawFigure} from './figure-renderer.mjs';
+
 const volumeFormat = new Intl.NumberFormat('es-CO', {maximumFractionDigits: 1});
 
 export function layerBounds(layers) {
@@ -38,7 +40,8 @@ export function segmentPixels(item, {x,y,cursor,left,right}) {
   return [start,ay+(start-ax)*slope,finish,ay+(finish-ax)*slope];
 }
 
-export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, left, right, labelBoxes}) {
+export function drawLayer(ctx, layer, geometry) {
+  const {x, y, cell, cursor, colors, top, bottom, left, right, labelBoxes}=geometry;
   const {items, kind, opacity, baseline} = layer;
   if (!items.length) return;
   // Keep liquidity colormaps intact. Map the producer's directional palette to the chart theme.
@@ -86,6 +89,7 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, 
       const cx = x(item.index + (item.xOffset ?? 0));
       const cy = y(item.value);
       switch (kind) {
+        case 'figure': drawFigure(ctx,item,geometry,layer); break;
         case 'histogram': {
           const base = y(baseline);
           ctx.fillRect(cx - cell * .35, Math.min(cy, base), cell * .7, Math.max(1, Math.abs(cy - base)));
@@ -108,7 +112,12 @@ export function drawLayer(ctx, layer, {x, y, cell, cursor, colors, top, bottom, 
             ctx.textAlign='left';ctx.font='11px system-ui';
             ctx.fillText(text,(sx+ex)/2+4,(sy+ey)/2-9);
           }
-          if (kind === 'arrowline') {
+          const start={x:sx,y:sy},finish={x:ex,y:ey};
+          const from=item.reverse ? finish : start;
+          const to=item.reverse ? start : finish;
+          if (item.startCapAllowed!==false) drawCap(ctx,from,to,layer.startCap);
+          if (item.endCapAllowed!==false) drawCap(ctx,to,from,layer.endCap);
+          if (kind === 'arrowline' && (!layer.endCap || layer.endCap==='none')) {
             const reverse = item.reverse === true;
             const angle = Math.atan2(ey - cy, ex - cx) + (reverse ? Math.PI : 0);
             const tx = reverse ? cx : ex, ty = reverse ? cy : ey;

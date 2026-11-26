@@ -1,8 +1,10 @@
 import {positionToolbar} from '../src/toolbar-position.mjs';
+import {drawingById} from '../src/drawings.mjs';
 
 const id = name => document.getElementById(name);
 
 export function drawingTools(chart, {choose, cancel}) {
+  function selectTool(tool) {off();choose(tool);}
   const rail = id('tools-rail');
   const strip=document.createElement('div');
   strip.className='tool-strip';
@@ -16,6 +18,9 @@ export function drawingTools(chart, {choose, cancel}) {
   const place=positionToolbar(rail,rail.parentElement,handle,value=>{placement.value=value;});
   placement.onchange=()=>place(placement.value);
   const board = id('whiteboard');
+  const favorites=id('favorite-tools');
+  const favoriteGrip=id('favorite-grip');
+  positionToolbar(favorites,favorites.parentElement,favoriteGrip);
   const context = board.getContext('2d');
   const strokes = [];
   const actions = new Map();
@@ -124,6 +129,7 @@ export function drawingTools(chart, {choose, cancel}) {
     cursor.setAttribute('aria-label','Cursor · '+label);
   }
   syncCursor();
+  rail.addEventListener('cursorchange',syncCursor);
   function setMagnet(mode) {
     const label={off:'Imán apagado',soft:'Imán por cercanía',strong:'Imán a OHLC'}[mode];
     chart.magnet=mode;
@@ -177,7 +183,20 @@ export function drawingTools(chart, {choose, cancel}) {
     const action=actions.get(event.key.toLowerCase());
     if (action && !rail.closest('[hidden]')) { event.preventDefault(); action.click(); }
   });
-  return {reset(){strokes.length=0;off();},off,redraw,syncCursor,activate(tool) {
+  return {reset(){strokes.length=0;off();},off,redraw,syncCursor,choose:selectTool,setFavorites(ids,visible) {
+    const list=id('favorite-tool-list');
+    list.replaceChildren();
+    for (const id of ids) {
+      const tool=drawingById.get(id);
+      if (!tool) continue;
+      const button=document.createElement('button');
+      button.type='button';button.textContent=tool.icon;button.title=tool.name;
+      button.setAttribute('aria-label',tool.name);
+      button.onclick=()=>selectTool(id);
+      list.append(button);
+    }
+    favorites.hidden=!visible || !list.children.length;
+  },activate(tool) {
     for (const button of strip.querySelectorAll('[data-tools]')) {
       const active=button.dataset.tools.split(' ').includes(tool);
       button.setAttribute('aria-pressed',String(active));

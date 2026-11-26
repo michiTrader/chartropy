@@ -5,7 +5,7 @@ export const palettes = {
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
-export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, editDrawing, pivotPlacementChanged, syncCursor}) {
+export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, openDrawing, drawingSurface, setDrawingSurface, pivotPlacementChanged, syncCursor}) {
   const dialog = byId('editor'), fields = byId('editor-fields');
   let palette = 'Grafito';
   function applyPalette(name) {
@@ -39,9 +39,11 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     fields.replaceChildren();
     const rec = recording();
     const layer = rec.layers.find(l => l.id === id);
+    if (layer?.manualTool) {openDrawing(id);return;}
     byId('editor-title').textContent = layer ? layer.groupName ?? layer.name : 'Apariencia del gráfico';
     if (!layer) {
       select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
+      select('Paneles de dibujos',[['light','Claros'],['theme','Paleta del gráfico']],drawingSurface(),setDrawingSurface);
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
         field(label, 'color', chart.colors[key], value => {document.documentElement.style.setProperty('--' + key, value); chart.refreshTheme();});
       }
@@ -58,6 +60,8 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       field('Espacio a la derecha del eje (px)','number',chart.priceAxis.gap,value=>chart.setPriceAxis({gap:value}),{min:0,max:40,required:true});
       field('Color de la cruz', 'color', chart.cursorColor || chart.colors.muted, value => {chart.cursorColor=value; chart.schedule();});
       field('Etiquetas de precio', 'checkbox', chart.priceTag, value => {chart.priceTag=value; chart.schedule();});
+      field('Guía del último precio','checkbox',chart.lastPriceLine,value=>{chart.lastPriceLine=value;chart.schedule();});
+      field('Símbolo junto al último precio','checkbox',chart.lastPriceSymbol,value=>{chart.lastPriceSymbol=value;chart.schedule();});
       select('Colores de indicadores',[['theme','Paleta del gráfico'],['source','Originales de TradeTropy']],chart.colors.neutralIndicators?'theme':'source',value=>{chart.colors.neutralIndicators=value==='theme';chart.schedule();});
       field('Mostrar cuadrícula','checkbox',chart.showGrid,value=>{chart.showGrid=value;chart.schedule();});
       field('Mechas de las velas','checkbox',chart.showWicks,value=>{chart.showWicks=value;chart.schedule();});
@@ -65,10 +69,6 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     } else {
       const style = {...layer, ...chart.layerStyles.get(id)};
       const update = patch => chart.setLayerStyle(id, patch);
-      if (layer.manualTool) {
-        const move = document.createElement('button'); move.textContent='Mover puntos en el gráfico';
-        move.onclick=()=>{dialog.close();editDrawing(id);}; fields.append(move);
-      }
       if (layer.study && !(layer.study==='RSI' && canCompute())) {
         field('Período', 'number', layer.period, value => replaceStudy(id, value, layer.sumPeriod ?? 25), {min:1,max:500,required:true});
         if (layer.study === 'MassIndex') field('Ventana de suma','number',layer.sumPeriod ?? 25, value => replaceStudy(id, recording().layers.find(l=>l.id===id).period,value),{min:1,max:500,required:true});

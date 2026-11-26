@@ -1,7 +1,8 @@
 const kinds = new Set(['line', 'step', 'scatter', 'histogram', 'area', 'segment', 'rect', 'label', 'arrow', 'heatmap', 'footprint', 'table', 'button']);
 kinds.add('vertical');
 kinds.add('arrowline');
-const spans = new Set(['segment', 'rect', 'heatmap', 'arrowline']);
+kinds.add('figure');
+const spans = new Set(['segment', 'rect', 'heatmap', 'arrowline', 'figure']);
 const widgets = new Set(['table', 'button']);
 const isText = value => typeof value === 'string' && Boolean(value.trim());
 const isPrice = Number.isFinite;
@@ -36,6 +37,7 @@ function indexLayers(layers, ids, indices) {
     layerIds.add(id);
     const ranges = [];
     const extended = [];
+    const figures = [];
     const points = new Map();
     let previousWidget = -1;
     for (const item of items) {
@@ -62,7 +64,14 @@ function indexLayers(layers, ids, indices) {
               isPrice(level.ask) && level.ask >= 0)) throw new Error(`Footprint inválido en ${id}.`);
       } else if (!isPrice(item.value) || (spans.has(kind) && !isPrice(item.toValue)) ||
           (kind === 'label' && !isText(item.text))) throw new Error(`Valor inválido en ${id}.`);
-      if (item.extend) extended.push(mark);
+      if (kind==='figure') {
+        if (!isText(item.tool) || !Array.isArray(item.vertices) || item.vertices.length<1 || item.vertices.length>600 ||
+            item.vertices.some(vertex=>!vertex || !indices.has(vertex.time) || indices.get(vertex.time)>known ||
+              indices.get(vertex.time)<index || indices.get(vertex.time)>endIndex || !isPrice(vertex.value) ||
+              (vertex.xOffset!==undefined && !isPrice(vertex.xOffset)))) throw new Error('Vértices de dibujo inválidos.');
+        mark.vertices=item.vertices.map(vertex=>({...vertex,index:indices.get(vertex.time)}));
+        figures.push(mark);
+      } else if (item.extend) extended.push(mark);
       else if (spans.has(kind)) ranges.push(mark);
       else if (!widgets.has(kind)) {
         if (!points.has(index)) points.set(index, []);
@@ -82,7 +91,7 @@ function indexLayers(layers, ids, indices) {
         : {...item, time: item.availableAt});
       [confirmation] = indexLayers([{...layer, pivot: false, items: displaced}], ids, indices);
     }
-    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points, confirmation, extended};
+    return {...layer, panel, baseline, opacity, placement, ranges, rangeEnds, points, confirmation, extended, figures};
   });
 }
 
@@ -117,6 +126,7 @@ export function visibleLayers(recording, first, last, cursor, hidden = new Set()
         items.push({...item, endIndex: cursor, toValue: item.value + (item.toValue - item.value) * fraction});
       } else items.push(item);
     }
+    for (const item of layer.figures ?? []) if (item.known<=cursor) items.push(item);
     for (const item of layer.extended ?? []) {
       if (item.known > cursor) continue;
       if (item.extend==='forward' && item.index>last+1) continue;

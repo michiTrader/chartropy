@@ -52,8 +52,11 @@
             <button type="button" id="zoom-out" aria-label="Alejar gráfico">−</button>
             <button type="button" id="zoom-in" aria-label="Ampliar gráfico">+</button>
             <button type="button" id="latest">Última vela</button>
+            <button type="button" id="open-drawing-library" class="primary-tool">Dibujos</button>
+            <button type="button" id="focus-chart" aria-label="Ampliar área del gráfico" aria-pressed="false">⛶</button>
             <label class="drawing-picker" hidden>Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal completa</option><option value="horizontal-segment">Segmento horizontal</option><option value="horizontal-ray">Rayo horizontal derecho</option><option value="horizontal-left">Rayo horizontal izquierdo</option><option value="ray">Rayo de tendencia</option><option value="extended">Línea extendida</option><option value="crossline">Línea cruzada</option><option value="info-line">Línea de información</option><option value="trend-angle">Ángulo de tendencia</option><option value="zigzag-path">ZigZag manual</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
-            <input id="drawing-text" aria-label="Texto de la etiqueta" value="Nota" maxlength="80" hidden>
+            <label id="drawing-image-field" class="file-button" hidden>Elegir imagen<input id="drawing-image" type="file" accept="image/png,image/jpeg,image/webp"></label>
+            <textarea id="drawing-text" aria-label="Texto del dibujo" rows="2" maxlength="240" hidden>Nota</textarea>
             <button type="button" id="draw-zone" aria-pressed="false" hidden>Dibujar</button>
 
           </div>
@@ -72,12 +75,32 @@
           <div id="hover-tooltip" class="hover-tooltip" hidden></div>
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
+          <nav id="selected-drawing" class="selected-drawing" aria-label="Editar dibujo seleccionado" hidden>
+            <button type="button" id="draw-context-grip" aria-label="Mover barra de edición">⠿</button>
+            <strong id="draw-context-name"></strong>
+            <input id="draw-context-color" type="color" aria-label="Color del dibujo">
+            <button type="button" id="draw-context-width" aria-label="Cambiar grosor">2 px</button>
+            <button type="button" id="draw-context-dash" aria-label="Cambiar trazo">━</button>
+            <button type="button" id="draw-context-template" aria-label="Plantillas">◇</button>
+            <button type="button" id="draw-context-settings" aria-label="Configurar dibujo">Ajustar</button>
+            <button type="button" id="draw-context-delete" aria-label="Quitar dibujo">×</button>
+          </nav>
+          <nav id="favorite-tools" class="favorite-tools" aria-label="Favoritos del gráfico" hidden>
+            <button type="button" id="favorite-grip" aria-label="Mover favoritos">⠿</button>
+            <div id="favorite-tool-list"></div>
+          </nav>
+          <div id="axis-shortcuts" class="axis-shortcuts">
+            <button type="button" id="return-latest" aria-label="Ir a la última vela" hidden>»</button>
+            <button type="button" id="scale-auto" aria-label="Escala automática" aria-pressed="true">A</button>
+            <button type="button" id="scale-log" aria-label="Escala logarítmica" aria-pressed="false">L</button>
+          </div>
           </div>
         </div>
         <div class="drawing-actions">
           <p id="drawing-status" class="source" aria-live="polite" hidden></p>
           <button type="button" id="finish-edit" hidden>Terminar</button>
-          <button type="button" id="undo-zone" hidden>Deshacer dibujo</button>
+          <button type="button" id="undo-zone" hidden>Deshacer</button>
+          <button type="button" id="redo-zone" hidden>Rehacer</button>
         </div>
         <p id="pivot-warning" class="pivot-warning" hidden>Los pivotes se colocan en la vela del extremo después de confirmarse.</p>
         <div id="orderflow-key" class="flow-key" hidden></div>
@@ -132,6 +155,45 @@
       </aside>
     </div>
   </main>
+  <div id="drawing-templates" class="tool-options" popover="auto">
+    <button type="button" id="save-drawing-template">Guardar como plantilla de esta herramienta</button>
+    <button type="button" id="apply-drawing-template">Aplicar plantilla guardada</button>
+  </div>
+  <dialog id="drawing-library" class="drawing-sheet" aria-labelledby="drawing-library-title">
+    <header><h2 id="drawing-library-title">Dibujos</h2><form method="dialog"><button aria-label="Cerrar dibujos">×</button></form></header>
+    <input id="drawing-search" type="search" placeholder="Buscar herramientas" aria-label="Buscar dibujos">
+    <nav id="drawing-tabs" class="drawing-tabs" aria-label="Categorías"></nav>
+    <div id="drawing-cards" class="drawing-cards"></div>
+    <footer><label><input id="favorites-on-chart" type="checkbox"> Favoritos en el gráfico</label><button type="button" id="open-drawing-manager">Gestionar</button></footer>
+  </dialog>
+  <dialog id="drawing-manager" class="drawing-sheet" aria-labelledby="drawing-manager-title">
+    <header><h2 id="drawing-manager-title">Dibujos guardados</h2><form method="dialog"><button aria-label="Cerrar gestión">×</button></form></header>
+    <div id="drawing-manager-list"></div>
+  </dialog>
+  <dialog id="drawing-inspector" class="drawing-sheet" aria-labelledby="drawing-inspector-title">
+    <header><h2 id="drawing-inspector-title"></h2><form method="dialog"><button aria-label="Cerrar editor de dibujo">×</button></form></header>
+    <nav class="drawing-tabs" aria-label="Propiedades del dibujo">
+      <button type="button" data-drawing-tab="style">Estilo</button>
+      <button type="button" data-drawing-tab="visibility">Visibilidad</button>
+      <button type="button" data-drawing-tab="coordinates">Coordenadas</button>
+    </nav>
+    <div id="drawing-inspector-fields"></div>
+    <p id="drawing-inspector-error" class="error" role="alert" hidden>Revisa el grosor y los límites de visibilidad.</p>
+    <footer><form method="dialog"><button>Cancelar</button></form><button type="button" class="primary-tool" id="accept-drawing-style">Aplicar</button></footer>
+  </dialog>
+  <dialog id="drawing-template-dialog" class="drawing-sheet" aria-labelledby="drawing-template-title">
+    <header><h2 id="drawing-template-title"></h2><form method="dialog"><button aria-label="Cerrar plantillas">×</button></form></header>
+    <div id="drawing-template-fields"></div>
+    <footer><form method="dialog"><button>Cancelar</button></form><button type="button" class="primary-tool" id="drawing-template-accept">Aceptar</button></footer>
+  </dialog>
+  <dialog id="drawing-delete" aria-labelledby="drawing-delete-title">
+    <h2 id="drawing-delete-title">¿Quitar dibujos?</h2><p id="drawing-delete-copy"></p>
+    <footer><form method="dialog"><button>Cancelar</button></form><button type="button" id="confirm-drawing-delete">Eliminar</button></footer>
+  </dialog>
+  <dialog id="timeline-detail" class="drawing-sheet" aria-labelledby="timeline-title">
+    <header><h2 id="timeline-title"></h2><form method="dialog"><button aria-label="Cerrar evento">×</button></form></header>
+    <p id="timeline-date" class="source"></p><p id="timeline-copy"></p>
+  </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form method="dialog"><header><h2 id="editor-title"></h2><button aria-label="Cerrar configuración" value="close">×</button></header></form>
     <div id="editor-fields"></div>

@@ -369,8 +369,8 @@ def main():
             columns, ohlcv, ticks, book = fixture(gap=True) if name == 'SmcVacuumBlock' else market
             if name == 'StopRun':
                 columns, ohlcv, ticks, book = fixture(stop_run=True)
-            candles = [dict(time=int(ts), open=float(o), high=float(h), low=float(l), close=float(c))
-                       for ts, o, h, l, c, _ in ohlcv]
+            candles = [dict(time=int(ts), open=float(o), high=float(h), low=float(l), close=float(c), volume=float(volume))
+                       for ts, o, h, l, c, volume in ohlcv]
             if name == 'Heatmap':
                 book = fixture(resting_walls=True)[3]
             layers = indicator_case(cls, columns, ohlcv, ticks, book) if cls else footprint_case(columns)
