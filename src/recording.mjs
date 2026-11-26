@@ -80,6 +80,19 @@ export function readRecording(input) {
     }
     levelsByBar.set(index, [...levels.values()]);
   }
+  if (input.trades!=null && !Array.isArray(input.trades)) throw new Error('Se requiere una lista de posiciones.');
+  const trades=(input.trades ?? []).map(trade=>{
+    if (!trade || typeof trade!=='object') throw new Error('Posición inválida.');
+    const start=indices.get(trade.time);
+    const end=trade.exitTime==null ? null : indices.get(trade.exitTime);
+    if (start===undefined || (end!==null && (end===undefined || end<start)) ||
+        !['long','short'].includes(trade.side) || !Number.isFinite(trade.entry) ||
+        (end!==null && !Number.isFinite(trade.exit))) throw new Error('Posición inválida.');
+    for (const key of ['stop','target','pnl','size']) {
+      if (trade[key]!=null && !Number.isFinite(trade[key])) throw new Error('Nivel o importe de posición inválido.');
+    }
+    return {...trade,start,end};
+  });
   const {panels, layers} = readLayers(input.version === 2 ? input : {symbol: input.symbol}, indices);
-  return {...input, candles, times, panels, layers, eventsByBar, eventBars, levelsByBar, readoutsByBar};
+  return {...input, candles, times, panels, layers, tradePositions:trades, eventsByBar, eventBars, levelsByBar, readoutsByBar};
 }

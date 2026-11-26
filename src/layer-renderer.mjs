@@ -41,6 +41,74 @@ export function segmentPixels(item, {x,y,cursor,left,right}) {
   return [start,ay+(start-ax)*slope,finish,ay+(finish-ax)*slope];
 }
 
+function drawFootprint(ctx, item, layer, {y,cell,top,bottom,colors}, cx) {
+  const {levels,step,poc,val,vah,total}=footprintRows(item,layer);
+  if (!levels.length || cell<3) return;
+  const mode=layer.footprintMode ?? 'bidask';
+  const profile=layer.footprintLayout ?? 'profile';
+  const opacity=layer.opacity ?? 1;
+  const size=layer.levelFont ?? 11;
+  const bidColor=layer.bidColor || colors.down;
+  const askColor=layer.tint || colors.up;
+  const gutter=Math.min(cell*.33,layer.numberGap ?? 16);
+  const half=(cell-gutter-4)/2;
+  const amount=({bid,ask})=>mode==='delta' ? ask-bid : ask+bid;
+  const peak=levels.reduce((n,row)=>Math.max(n,mode==='bidask'?Math.max(row.bid,row.ask):Math.abs(amount(row))),1);
+  const print=volume=>layer.numberFormat==='full' ? Number(volume.toFixed(2)).toLocaleString() : volumeFormat.format(volume);
+  const left=cx-cell/2+2,right=cx+cell/2-2;
+  ctx.font='500 '+size+'px system-ui';
+  const single=mode!=='bidask';
+  for (const row of levels) {
+    const center=y(row.price), rowTop=y(row.price+step/2), rowBottom=y(row.price-step/2);
+    if (rowBottom<top || rowTop>bottom) continue;
+    const height=Math.max(1,rowBottom-rowTop-1);
+    const isPOC=row.price===poc && layer.poc!==false;
+    const columns=single ? [[0,amount(row),amount(row)<0?bidColor:askColor]]
+      : [[-1,row.bid,bidColor],[1,row.ask,askColor]];
+    for (const [side,volume,tint] of columns) {
+      const capacity=Math.max(1,single ? right-left : half);
+      const anchor=side<0 ? cx-gutter/2 : side>0 ? cx+gutter/2 : left;
+      const ratio=Math.abs(volume)/peak;
+      const band=profile==='profile' ? capacity*ratio : capacity;
+      if (profile!=='numbers' && band>0) {
+        ctx.globalAlpha=opacity*(profile==='profile'?.25+.68*Math.sqrt(ratio):.10+.72*ratio);
+        ctx.fillStyle=tint;
+        ctx.fillRect(side<0?anchor-band:anchor,rowTop,band,height);
+      }
+      if (layer.numbers===false || height<size+1 || capacity<28) continue;
+      ctx.globalAlpha=opacity;
+      ctx.fillStyle=layer.numberColor || colors.ink;
+      ctx.textAlign=side<0?'right':side>0?'left':'center';
+      ctx.fillText(print(volume),side===0 ? cx : anchor+side*3,center,capacity-4);
+    }
+    if (isPOC) {
+      ctx.globalAlpha=opacity;
+      ctx.lineWidth=1.3;
+      ctx.strokeStyle=layer.pocColor || colors.signal;
+      ctx.strokeRect(left,rowTop,right-left,height);
+    }
+  }
+  ctx.globalAlpha=opacity;
+  if (layer.valueArea!==false) {
+    ctx.strokeStyle=layer.valueAreaColor || colors.muted;
+    ctx.lineWidth=1;
+    ctx.setLineDash([3,3]);
+    for (const price of [vah,val]) if (Number.isFinite(price)) {
+      ctx.beginPath();ctx.moveTo(left,y(price));ctx.lineTo(right,y(price));ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  const summary=y(levels[0].price-step/2)+size;
+  if (layer.columnTotals!==false && cell>=96 && summary<bottom-size && summary>top) {
+    const delta=item.levels.reduce((sum,row)=>sum+row.ask-row.bid,0);
+    ctx.textAlign='center';
+    ctx.fillStyle=colors.paper;
+    ctx.fillRect(left,summary-7,right-left,size+5);
+    ctx.fillStyle=delta<0?bidColor:askColor;
+    ctx.fillText('Δ '+print(delta)+'  ·  Σ '+print(total),cx,summary,right-left-4);
+  }
+}
+
 export function drawLayer(ctx, layer, geometry) {
   const {x, y, cell, cursor, colors, top, bottom, left, right, labelBoxes}=geometry;
   const {items, kind, opacity, baseline} = layer;
@@ -60,7 +128,13 @@ export function drawLayer(ctx, layer, geometry) {
   ctx.lineWidth = layer.width || 1.4;
   ctx.setLineDash(layer.dash === 'dashed' ? [5, 4] : layer.dash === 'dotted' ? [2, 3] : []);
   ctx.fillStyle = ctx.strokeStyle = color;
-  if (['line', 'step', 'area'].includes(kind)) {
+  if (kind==='band') {
+    ctx.beginPath();
+    for (const item of items) ctx.lineTo(x(item.index),y(item.value));
+    for (let i=items.length-1;i>=0;i--) ctx.lineTo(x(items[i].index),y(items[i].toValue));
+    ctx.closePath();
+    ctx.fill();
+  } else if (['line', 'step', 'area'].includes(kind)) {
     let group = [];
     const flush = () => {
       if (!group.length) return;
@@ -169,55 +243,9 @@ export function drawLayer(ctx, layer, geometry) {
           else { ctx.moveTo(cx, cy - 5); ctx.lineTo(cx - 4, cy + 4); ctx.lineTo(cx + 4, cy + 4); }
           if (item.hollow) ctx.stroke(); else ctx.fill();
           break;
-        case 'footprint': {
-          const {levels,step,poc,val,vah}=footprintRows(item,layer);
-          const mode=layer.footprintMode ?? 'bidask';
-          const amount=({bid,ask})=>mode==='delta' ? ask-bid : ask+bid;
-          const peak=levels.reduce((n,row)=>Math.max(n,mode==='bidask'?Math.max(row.bid,row.ask):Math.abs(amount(row))),1);
-          ctx.font='500 '+(layer.levelFont ?? 11)+'px system-ui';
-          ctx.textAlign='center';
-          if (cell>=66 && levels.length && layer.numbers!==false) {
-            const highest=levels.at(-1).price;
-            const heading=y(highest+step/2)-8;
-            if (heading >= top + 5) {
-              ctx.fillStyle = colors.muted;
-              if (mode==='bidask') {
-                ctx.fillText('Bid',cx-cell*.25,heading);
-                ctx.fillText('Ask',cx+cell*.25,heading);
-              } else ctx.fillText(mode==='delta'?'Delta':'Volume',cx,heading);
-            }
-          }
-          for (const row of levels) {
-            const {price,bid,ask}=row;
-            const center = y(price);
-            if (center < top || center > bottom) continue;
-            const height = Math.max(1, Math.abs(y(price+step/2)-y(price-step/2)));
-            const rowTop = center - height / 2;
-            const buy=layer.tint || colors.up, sell=layer.bidColor || colors.down;
-            const columns=mode==='bidask' ? [[-1,bid,sell],[1,ask,buy]] : [[0,amount(row),amount(row)<0?sell:buy]];
-            for (const [side,volume,tint] of columns) {
-              ctx.globalAlpha = opacity * (.09 + .62 * Math.abs(volume) / peak);
-              ctx.fillStyle = tint;
-              ctx.fillRect(cx+(side>0?.025:-.47)*cell,rowTop,Math.max(.5,cell*(side===0?.94:.445)), Math.max(1, height - 1));
-              if (cell>=(side===0?36:55) && height>=(layer.levelFont ?? 11)+1 && layer.numbers !== false) {
-                ctx.globalAlpha = opacity; ctx.fillStyle = colors.ink;
-                ctx.fillText(volumeFormat.format(volume), cx + side * cell * .25, center,cell*(side===0?.89:.42));
-              }
-            }
-            if (price === poc && layer.poc !== false) {
-              ctx.globalAlpha = opacity; ctx.strokeStyle = layer.pocColor || colors.signal; ctx.lineWidth = 1;
-              ctx.strokeRect(cx - cell * .47, rowTop, cell * .94, height);
-            }
-          }
-          ctx.globalAlpha = opacity;
-          for (const price of [vah,val]) {
-            if (!Number.isFinite(price) || layer.valueArea===false) continue;
-            ctx.strokeStyle=layer.valueAreaColor || colors.muted;
-            ctx.beginPath();ctx.moveTo(cx-cell*.46,y(price));
-            ctx.lineTo(cx-cell*.36,y(price));ctx.stroke();
-          }
+        case 'footprint':
+          drawFootprint(ctx,item,layer,geometry,cx);
           break;
-        }
       }
     }
   }

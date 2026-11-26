@@ -47,11 +47,10 @@ export function exampleRecording() {
       {id: 'trade', name: 'Estado', kind: 'table', placement: 'floating', items: [
         {time: candles[entry].time, rows: [['Operación', 'Abierta']]},
         {time: candles[exit].time, rows: [['Operación', 'Cerrada']]}
-      ]},
-      {id: 'jump', name: 'Navegación', kind: 'button', placement: 'below', items: [
-        {time: candles[0].time, action: 'latest', text: 'Volver a la última vela'}
       ]}
     ],
+    trades: [{time:candles[entry].time,side:'long',entry:entryPrice,stop:stopPrice,target:targetPrice,
+      exitTime:candles[exit].time,exit:candles[exit].close,pnl:(candles[exit].close-entryPrice)*10000,size:10000}],
     indicatorReadouts: [{name: 'SMA 20', values}], events: [
     event(signal, 'signal', candles[signal].close, 'Señal de entrada', 'El cierre confirmó las reglas del escenario de ejemplo.'),
     event(entry, 'entry', entryPrice, 'Apertura simulada', 'La estrategia abrió al inicio de la vela siguiente.'),

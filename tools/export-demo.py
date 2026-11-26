@@ -1,5 +1,6 @@
 """Create a self-contained ChartTropy demo that opens from a local file."""
 
+from argparse import ArgumentParser
 from base64 import b64encode
 from functools import cache
 from pathlib import Path
@@ -26,19 +27,25 @@ def module_url(path: Path) -> str:
 
 
 def main() -> None:
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--template", type=Path, help="Write an embeddable template without demo data")
+    template = parser.parse_args().template
     html = (DEMO / "index.html").read_text(encoding="utf-8")
     css = (DEMO / "lab.css").read_text(encoding="utf-8")
     html = html.replace('<link rel="stylesheet" href="./lab.css">', f"<style>\n{css}</style>")
     html = html.replace('<script defer src="./bootstrap.js"></script>',
                         f'<script type="module" src="{module_url(DEMO / "lab.mjs")}"></script>')
     catalog = OUTPUT.parent / 'tradetropy'
-    if (catalog / 'manifest.json').is_file():
+    if template is None and (catalog / 'manifest.json').is_file():
         packed = {p.stem: b64encode(gzip.compress(p.read_bytes(), mtime=0)).decode('ascii')
                   for p in sorted(catalog.glob('*.json'))}
         html = html.replace('id="catalog-data">', 'id="catalog-data">' + json.dumps(packed))
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(html, encoding="utf-8")
-    print(OUTPUT)
+    output = template or OUTPUT
+    if template:
+        html = html.replace('<head>', '<head><script id="chartropy-host" type="application/json">__CHARTROPY_HOST__</script>')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(html, encoding="utf-8")
+    print(output)
 
 
 if __name__ == "__main__":

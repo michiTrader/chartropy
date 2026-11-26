@@ -33,11 +33,14 @@ function positionPaths(tool,a,b,c,item,g) {
   const end=Math.max(a.x+8,b.x,c.x);
   const reward=Math.abs(target-entry), risk=Math.abs(entry-stop);
   const ratio=risk ? (reward/risk).toFixed(2) : '—';
+  const price=value=>g.priceFormat?.format(value) ?? String(value);
   const boxes=[
     rectangle(a,{x:end,y:g.y(target)},{fill:true,color:g.colors.up}),
     rectangle(a,{x:end,y:g.y(stop)},{fill:true,color:g.colors.down}),
     line(a,{x:end,y:a.y}),
-    annotation({x:Math.min(a.x,end),y:a.y-4},'B/R '+ratio)
+    {...annotation({x:a.x,y:g.y(target)-4},'TP '+price(target)+'  ·  +'+price(reward)),badge:true,color:g.colors.up},
+    {...annotation({x:a.x,y:g.y(stop)+18},'SL '+price(stop)+'  ·  −'+price(risk)),badge:true,color:g.colors.down},
+    {...annotation({x:a.x,y:a.y-8},(direction===1?'LONG':'SHORT')+'  '+price(entry)+'  ·  R '+ratio),badge:true,color:g.colors.ink}
   ];
   return boxes;
 }

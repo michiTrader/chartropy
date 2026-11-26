@@ -1,4 +1,5 @@
 const kinds = new Set(['line', 'step', 'scatter', 'histogram', 'area', 'segment', 'rect', 'label', 'arrow', 'heatmap', 'footprint', 'table', 'button']);
+kinds.add('band');
 kinds.add('vertical');
 kinds.add('arrowline');
 kinds.add('figure');
@@ -62,7 +63,7 @@ function indexLayers(layers, ids, indices) {
         if (!Array.isArray(item.levels) || !isPrice(item.tickSize) || item.tickSize <= 0 ||
             !item.levels.every(level => level && isPrice(level.price) && isPrice(level.bid) && level.bid >= 0 &&
               isPrice(level.ask) && level.ask >= 0)) throw new Error(`Footprint inválido en ${id}.`);
-      } else if (!isPrice(item.value) || (spans.has(kind) && !isPrice(item.toValue)) ||
+      } else if (!isPrice(item.value) || ((spans.has(kind) || kind==='band') && !isPrice(item.toValue)) ||
           (kind === 'label' && !isText(item.text))) throw new Error(`Valor inválido en ${id}.`);
       if (kind==='figure') {
         if (!isText(item.tool) || !Array.isArray(item.vertices) || item.vertices.length<1 || item.vertices.length>600 ||

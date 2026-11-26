@@ -5,8 +5,9 @@ import {chartWidgets} from './widgets.mjs';
 import {simulatedFeed} from './feed.mjs';
 
 import {catalogNames, catalogRecording, stressRecording} from './catalog.mjs';
-import {chartEditor} from './editor.mjs';
+import {chartEditor,palettes} from './editor.mjs';
 import {studyValues} from '../src/studies.mjs';
+import {connectLive} from '../src/live.mjs';
 import {footprintRows} from '../src/footprint.mjs';
 import {drawingTools} from './drawing-tools.mjs';
 import {drawingCatalog,drawingById,drawingFigure,dataTools} from '../src/drawings.mjs';
@@ -1102,5 +1103,177 @@ controls.recording.addEventListener('change', async () => {
   }
 });
 
+element('snapshot-chart').onclick=()=>chart.canvas.toBlob(blob=>{
+  if (!blob) return;
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=(state.recording.symbol.replace(/[^\w.-]+/g,'-') || 'ChartTropy')+'.png';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+},'image/png');
+
+function paperTicket(url) {
+  const ticket=element('paper-ticket');
+  const form=element('paper-order');
+  const positions=element('paper-positions');
+  const status=element('paper-status');
+  ticket.hidden=false;
+  const values=form.elements;
+  values.kind.onchange=()=>{
+    values.price.required=values.kind.value!=='market';
+    values.limit.required=values.kind.value==='stop_limit';
+    values.price.parentElement.hidden=!values.price.required;
+    values.limit.parentElement.hidden=!values.limit.required;
+  };
+  async function send(payload,submitted) {
+    const buttons=[...submitted.querySelectorAll('button')];
+    if (buttons.some(button=>button.disabled)) return;
+    for (const button of buttons) button.disabled=true;
+    try {
+      const reply=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if (!reply.ok) throw Error('El servidor rechazó la solicitud.');
+      status.textContent='Solicitud enviada al motor de simulación.';
+    } catch (error) {
+      status.textContent=error.message;
+    } finally {
+      for (const button of buttons) button.disabled=false;
+    }
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const payload={action:'place'};
+    for (const [key,value] of new FormData(form)) if (String(value).trim()) payload[key]=value;
+    send(payload,form);
+  };
+  let previous='';
+  return recording=>{
+    const active=(recording.trades ?? []).filter(trade=>trade.ticket && trade.exitTime==null);
+    const identity=JSON.stringify(active);
+    if (identity===previous) return;
+    previous=identity;
+    positions.replaceChildren();
+    for (const trade of active) {
+      const item=document.createElement('form');
+      const title=document.createElement('strong');
+      title.textContent=(trade.pending?'Orden ':'Posición ')+trade.side.toUpperCase()+' '+trade.entry;
+      item.append(title);
+      if (!trade.pending) for (const [side,value] of [['sl',trade.stop],['tp',trade.target]]) {
+        const label=document.createElement('label');
+        label.textContent=side.toUpperCase();
+        const field=document.createElement('input');
+        field.type='number';field.step='any';field.min='0';field.name=side;field.value=value ?? 0;
+        label.append(field);item.append(label);
+      }
+      const actions=trade.pending ? [['cancel','Cancelar orden']] : [['modify','Guardar niveles'],['close','Cerrar posición']];
+      for (const [action,label] of actions) {
+        const button=document.createElement('button');
+        button.type='submit';button.value=action;button.textContent=label;
+        item.append(button);
+      }
+      item.onsubmit=event=>{
+        event.preventDefault();
+        const action=event.submitter?.value;
+        if (!action) return;
+        const fields=Object.fromEntries([...new FormData(item)].map(([name,value])=>[name,value || 0]));
+        send({action,ticket:trade.ticket,...fields},item);
+      };
+      positions.append(item);
+    }
+  };
+}
+
+function hostView(host) {
+  const options=host.options ?? {};
+  document.body.dataset.chartHost=host.stream ? 'live' : 'history';
+  if (options.analysis) document.body.dataset.chartAnalysis='true';
+  document.title=options.title ?? 'TradeTropy';
+  if (options.capture) document.body.dataset.chartCapture='true';
+  const palette=options.theme==='dark' ? palettes.Grafito : palettes.Porcelana;
+  for (const [key,value] of Object.entries(palette)) document.documentElement.style.setProperty('--'+key,value);
+  document.documentElement.style.colorScheme=options.theme==='dark' ? 'dark' : 'light';
+  document.documentElement.dataset.chartTone=options.theme==='dark' ? 'dark' : 'light';
+  chart.refreshTheme();
+  chart.canvas.style.height='clamp(300px,'+(options.height ?? 470)+'px,85dvh)';
+  element('demo').style.maxWidth=(options.width ?? 1200)+'px';
+  for (const name of ['header','footer']) {
+    const note=element('host-'+name);
+    note.textContent=options[name+'_text'] ?? '';
+    note.hidden=!note.textContent;
+  }
+  if (options.stats) {
+    const info=element('host-stats');
+    for (const [key,value] of Object.entries(options.stats)) {
+      const name=document.createElement('dt');
+      const field=document.createElement('dd');
+      name.textContent=key;
+      field.textContent=value;
+      info.querySelector('dl').append(name,field);
+    }
+    info.hidden=false;
+  }
+  chart.setStyle(options.style ?? 'candle');
+  chart.superimposeWicks=Boolean(options.superimposeWicks);
+
+  const showPaper=host.paper ? paperTicket(host.paper) : null;
+  function display(recording) {
+    showPaper?.(recording);
+    if (!state.recording || recording.symbol!==state.recording.symbol ||
+        recording.times.at(-1)<state.recording.times.at(-1)) {
+      load(recording, host.stream ? 'TradeTropy · En vivo' : 'TradeTropy · Histórico');
+      setMode('history');
+      if (options.analysis) {
+        chart.span=Math.min(190,recording.times.length);
+        chart.setOffset(chart.maxOffset);
+      }
+      if (recording.layers.some(layer=>layer.kind==='footprint')) chart.focusFootprint();
+    } else {
+      const prior=state.recording.times;
+      if (!chart.followEnd && prior[0]!==recording.times[0]) {
+        const elapsed=prior.indexOf(recording.times[0]);
+        if (elapsed>=0) chart.offset-=elapsed;
+      }
+      state.recording=state.base=state.original=recording;
+      controls.cursor.max=String(recording.times.length-1);
+      chart.setRecording(recording,recording.times.length,{preserveView:true});
+      moveCursor(recording.times.length-1,chart.followEnd);
+    }
+    chart.setTimelineMarkers(recording.events.filter(event=>event.kind==='entry' || event.kind==='exit'));
+    requestAnimationFrame(()=>{document.body.dataset.chartReady='true';});
+    if (host.stream) {controls.transport.hidden=true;element('host-transport').hidden=!host.controls;}
+  }
+  if (host.recording) display(readRecording(host.recording));
+  if (!host.stream) return;
+  const close=connectLive(host.stream,{
+    onStatus(status) {
+      element('feed-status').hidden=false;
+      element('feed-status').textContent=status==='connected'?'Conectado':'Reconectando…';
+    },
+    onRecording:display
+  });
+  window.addEventListener('pagehide',close,{once:true});
+  async function command(action,value) {
+    try {
+      const response=await fetch(host.controls,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});
+      if (!response.ok) throw Error('El servidor rechazó la acción.');
+    } catch (error) {
+      element('feed-status').hidden=false;
+      element('feed-status').textContent=error.message;
+    }
+  }
+  for (const button of document.querySelectorAll('[data-host-command]'))
+    button.onclick=()=>command(button.dataset.hostCommand);
+  element('host-speed').onchange=event=>command('speed',Number(event.target.value));
+}
+
+const host=document.getElementById('chartropy-host');
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => chart.refreshTheme());
-load(exampleRecording(), 'Grabación sintética');
+if (host) {
+  try {
+    hostView(JSON.parse(host.textContent));
+  } catch (error) {
+    element('demo').hidden=false;
+    controls.error.hidden=false;
+    put('error',error.message);
+  }
+} else load(exampleRecording(), 'Grabación sintética');

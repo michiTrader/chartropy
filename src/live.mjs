@@ -4,7 +4,7 @@ import {readRecording} from './recording.mjs';
 // Each packet is applied atomically and only if it follows the last accepted sequence.
 export class LiveRecording {
   apply(packet) {
-    const {type, sequence, recording, candles, events, layers, indicatorReadouts} = packet ?? {};
+    const {type, sequence, recording, candles, events, layers, trades, indicatorReadouts} = packet ?? {};
     if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Secuencia inválida.');
     if (this.sequence !== undefined && sequence <= this.sequence) return false;
     if (type === 'snapshot') return this.accept(sequence, recording);
@@ -20,7 +20,7 @@ export class LiveRecording {
     if (!Number.isSafeInteger(first) || first < latest) throw new Error('La actualización intenta cambiar velas cerradas.');
     return this.accept(sequence, {...this.raw,
       candles: [...this.raw.candles.slice(0, first === latest ? -1 : undefined), ...candles],
-      events: events ?? this.raw.events, layers: layers ?? this.raw.layers,
+      events: events ?? this.raw.events, layers: layers ?? this.raw.layers, trades: trades ?? this.raw.trades,
       indicatorReadouts: indicatorReadouts ?? this.raw.indicatorReadouts});
   }
 

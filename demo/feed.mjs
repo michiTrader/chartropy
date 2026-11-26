@@ -10,7 +10,12 @@ export function closedOverlays(recording, index) {
       return {...item,to:time,endOffset:0,toValue:['segment','arrowline'].includes(style.kind)
         ? item.value + ratio*(item.toValue-item.value) : item.toValue};
     })}));
-  return {layers, events:recording.events.filter(e=>e.time<=time),
+  const trades=(recording.trades ?? []).filter(trade=>trade.time<=time).map(trade=>{
+    if (trade.exitTime==null || trade.exitTime<=time) return trade;
+    const {exitTime,exit,pnl,...open}=trade;
+    return open;
+  });
+  return {layers,trades,events:recording.events.filter(e=>e.time<=time),
     indicatorReadouts:(recording.indicatorReadouts ?? []).map(series=>({...series,values:series.values.filter(v=>v.time<=time)}))};
 }
 

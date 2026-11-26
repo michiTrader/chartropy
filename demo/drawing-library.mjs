@@ -1,18 +1,12 @@
 import {drawingCatalog,drawingById,defaultFavorites} from '../src/drawings.mjs';
 import {positionToolbar,watchToolbarScroll} from '../src/toolbar-position.mjs';
 
+import {colors,colorPicker,strokePicker} from './style-controls.mjs';
+
 const byId=id=>document.getElementById(id);
 const key='chartropy.drawings.v1';
 const empty=settings=>settings ?? {};
-const colors=[
-  '#F8FAFC','#D9E0E8','#A8B4C4','#77869B','#536177','#39465A','#293445','#1B2431','#0E141E',
-  '#F7AEB5','#FFD6A1','#F3E794','#BCE3AC','#A7E4D5','#AFE3EF','#B5CAF8','#CEC0F3','#F0BCD8',
-  '#F1838E','#F7B45F','#E9D463','#98CE83','#77CEBA','#78CDDF','#8BA9F1','#AD94E4','#E69DBF',
-  '#E7586C','#F19A39','#DBB83F','#6CB564','#40B59F','#42B3CD','#648CF1','#8F74D4','#D67EAA',
-  '#CD3856','#D87922','#C1982B','#4C974C','#219884','#2A90AF','#4270DF','#7556BF','#BD548E',
-  '#A32645','#AC5819','#96741C','#35733A','#177365','#166A86','#3455AC','#573C94','#96386E',
-  '#761B34','#7D3E18','#6D5218','#254E2D','#105048','#134B61','#233B7D','#3D296F','#68254F'
-];
+
 function read() {
   try {return empty(JSON.parse(localStorage.getItem(key)));}
   catch {return {};}
@@ -209,20 +203,16 @@ export function drawingLibrary(chart,callbacks) {
   function styleFields(current) {
     const name=input('text',draft.name,{required:true,maxLength:80});
     name.oninput=()=>{draft.name=name.value;};
-    const color=input('color',draft.color);
-    color.oninput=()=>{draft.color=color.value;};
+    const color=colorPicker('Color',draft.color,value=>{draft.color=value;});
     const width=input('number',draft.width,{min:.5,max:24,step:.5,required:true});
     width.oninput=()=>{draft.width=width.valueAsNumber;};
     const opacity=input('range',draft.opacity,{min:0,max:1,step:.01});
     opacity.oninput=()=>{draft.opacity=opacity.valueAsNumber;};
     const fill=input('range',draft.fillOpacity,{min:0,max:1,step:.05});
     fill.oninput=()=>{draft.fillOpacity=fill.valueAsNumber;};
-    const dash=optionField(lineOptions,draft.dash);
-    dash.onchange=()=>{draft.dash=dash.value;};
-    const start=optionField(capOptions,draft.startCap);
-    start.onchange=()=>{draft.startCap=start.value;};
-    const end=optionField(capOptions,draft.endCap);
-    end.onchange=()=>{draft.endCap=end.value;};
+    const dash=strokePicker('Trazo',lineOptions,draft.dash,value=>{draft.dash=value;});
+    const start=strokePicker('Extremo inicial',capOptions,draft.startCap,value=>{draft.startCap=value;});
+    const end=strokePicker('Extremo final',capOptions,draft.endCap,value=>{draft.endCap=value;});
     const text=document.createElement('textarea');
     text.value=draft.text;
     text.rows=2;

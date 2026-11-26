@@ -27,6 +27,8 @@ function timeframeFields(container,original,update) {
   }
 }
 
+import {colorPicker,hasSamples,strokePicker} from './style-controls.mjs';
+
 const byId = id => document.getElementById(id);
 export const palettes = {
   Grafito: {bg:'#10141b', paper:'#181e27', ink:'#edf1f7', muted:'#a5b1c2', line:'#2e3846', up:'#29a993', down:'#e06b79', signal:'#81a8ff', accent:'#a7c2ff', tint:'#2a3b55'},
@@ -58,12 +60,14 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     field.append(document.createTextNode(label), input); fields.append(field);
   }
   function select(label, options, current, change) {
+    if (options.length && hasSamples(options)) return row(label,strokePicker(label,options,current,change));
     const input = document.createElement('select');
     for (const [value, text] of options) input.add(new Option(text, value));
     input.value = String(current);
     input.onchange = () => change(input.value); row(label, input);
   }
   function field(label, type, value, change, attrs = {}) {
+    if (type==='color') return row(label,colorPicker(label,value,change));
     const input = Object.assign(document.createElement('input'), {type, ...attrs});
     if (type === 'checkbox') input.checked = value;
     else input.value = value;
@@ -213,11 +217,17 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
         if (layer.kind === 'footprint') {
           select('Display',[['bidask','Bid × Ask'],['delta','Delta'],['volume','Total volume']],
             style.footprintMode ?? 'bidask',value=>update({footprintMode:value}));
+          select('Footprint layout',[['profile','Volume profile'],['heat','Colored cells'],['numbers','Numbers only']],
+            style.footprintLayout ?? 'profile',value=>update({footprintLayout:value}));
+          select('Number format',[['compact','Compact'],['full','Full']],
+            style.numberFormat ?? 'compact',value=>update({numberFormat:value}));
+          field('Gap between columns (px)','number',style.numberGap ?? 16,value=>update({numberGap:value}),{min:0,max:80,step:1,required:true});
+          field('Text color','color',style.numberColor || chart.colors.ink,value=>update({numberColor:value}));
           field('Bid color','color',style.bidColor || chart.colors.down,value=>update({bidColor:value}));
           field('POC color','color',style.pocColor || chart.colors.signal,value=>update({pocColor:value}));
           field('Value area color','color',style.valueAreaColor || chart.colors.muted,value=>update({valueAreaColor:value}));
           field('Level text size','number',style.levelFont ?? 11,value=>update({levelFont:value}),{min:8,max:16,step:1,required:true});
-          for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['numbers','Volumen por nivel']])
+          for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['numbers','Volumen por nivel'],['columnTotals','Delta y total por vela']])
             field(label,'checkbox',style[key] !== false,value=>update({[key]:value}));
         }
       }

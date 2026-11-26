@@ -57,7 +57,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await page(`globalThis.bodies=[];globalThis.originalRect=CanvasRenderingContext2D.prototype.fillRect;
     CanvasRenderingContext2D.prototype.fillRect=function(x,y,w,h){
-      if(this.canvas.id==='chart' && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+      if(this.canvas.id==='chart' && this.globalAlpha===1 && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
         const r=this.canvas.getBoundingClientRect();bodies.push([r.x+x+w/2,r.y+y+h/2]);
       } return originalRect.call(this,x,y,w,h);
     };document.querySelector('#chart').dispatchEvent(new KeyboardEvent('keydown',{key:'+'}));`);
@@ -266,10 +266,11 @@ try {
   const toolTheme=()=>page("getComputedStyle(document.querySelector('#tools-rail')).backgroundColor");
   const dockTheme=await toolTheme();
   const railWidth=await page("document.querySelector('#tools-rail').offsetWidth");
-  assert.ok(await page("document.querySelector('.tool-strip').clientHeight<=8*36 && document.querySelector('.tool-strip').hasAttribute('data-can-scroll-forward')"));
+  assert.ok(await page("document.querySelector('.tool-strip').clientHeight>8*36"));
   await press('.tool-grip');
   await press('.tool-grip');
   await wait("document.querySelector('.chart-body').dataset.tools==='floating'");
+  assert.ok(await page("document.querySelector('.tool-strip').clientHeight<=8*36 && document.querySelector('.tool-strip').hasAttribute('data-can-scroll-forward')"));
   assert.equal(await toolTheme(),dockTheme);
   assert.equal(await page("document.querySelector('#tools-rail').offsetWidth"),railWidth);
   const [gx,gy]=await page("(()=>{const r=document.querySelector('.tool-grip').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
@@ -377,14 +378,17 @@ try {
   await page("document.querySelector('#undo-zone').click();document.querySelector('#undo-zone').click()");
   assert.equal(await drawing('layers.length'),1);
   await page("document.querySelector('#layer-toggles .layer-row:last-child button').click()");
-  await page("document.querySelector('#drawing-inspector-fields button').click()");
+  await page("[...document.querySelectorAll('#drawing-inspector-fields button')].find(b=>b.textContent==='Mover puntos').click()");
   await press('#draw-context-more');
   await press('#draw-context-settings');
   assert.ok(await page("document.querySelector('#drawing-inspector').open"));
   await page("document.querySelector('[data-drawing-tab=visibility]').click()");
   assert.equal(await page("document.querySelectorAll('.time-rule').length"),8);
   await page("document.querySelector('#accept-drawing-style').click()");
-  await page("document.querySelector('#draw-context-template').click();document.querySelector('#save-drawing-template').click()");
+  await page("document.querySelector('#draw-context-template').scrollIntoView({block:'nearest',inline:'nearest'});document.querySelector('#draw-context-template').click()");
+  await wait("document.querySelector('#drawing-templates').matches(':popover-open')");
+  await page("document.querySelector('#save-drawing-template').click()");
+  await wait("document.querySelector('#drawing-template-dialog').open");
   await page("document.querySelector('#drawing-template-fields input[type=text]').value='Ruta azul';document.querySelector('#drawing-template-accept').click()");
   assert.equal(await page("JSON.parse(localStorage.getItem('chartropy.drawings.v1')).templates['zigzag-path'][0].name"),'Ruta azul');
   await touch('touchStart',mx+mw*.72,my+mh*.81);await touch('touchEnd');
@@ -415,13 +419,20 @@ try {
   await paint();
   assert.equal(await page("document.querySelector('#show-tooltip').checked"),false);
   assert.equal(await page("document.querySelector('#superimpose-wicks').checked"),false);
+  await page(`[...document.querySelectorAll('#layer-toggles .layer-row')].forEach(row=>{
+    if (row.textContent.includes('ZigZag Path') || row.textContent.includes('SMA') || row.textContent.includes('Zona')) {
+      const input=row.querySelector('input');
+      if (input?.checked) input.click();
+    }
+  })`);
+  await paint();
   await page(`globalThis.touchEvents=[];for(const name of ['pointerdown','pointerup','pointercancel','click']) document.addEventListener(name,event=>touchEvents.push([name,event.target.id,Math.round(performance.now()),event.clientX,event.clientY]),true);
     globalThis.mobileCandles=[];globalThis.rsiSegments=[];globalThis.rsiTop=null;
     globalThis.editorClicks=0;
     document.querySelector('#editor').addEventListener('click',()=>editorClicks++);
     const body=chartContext.fillRect, label=chartContext.fillText, lineTo=chartContext.lineTo;
     chartContext.fillRect=function(x,y,w,h){
-      if(['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+      if(this.globalAlpha===1 && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<16 && h>2){
         const r=this.canvas.getBoundingClientRect();mobileCandles.push([r.x+x+w/2,r.y+y+h/2]);
       }
       return body.call(this,x,y,w,h);
@@ -436,9 +447,14 @@ try {
     };
     document.querySelector('#chart').dispatchEvent(new KeyboardEvent('keydown',{key:'+'}));`);
   await wait('mobileCandles.length>12');
-  const [mobileCandleX,mobileCandleY]=await page('mobileCandles[Math.floor(mobileCandles.length*.45)]');
+  const [mobileCandleX,mobileCandleY]=await page(`mobileCandles.find(([x,y])=>{
+    const box=document.querySelector('#chart').getBoundingClientRect();
+    return x>box.left+box.width*.33 && x<box.left+box.width*.53 &&
+      y>box.top+75 && y<box.bottom-40 && document.elementFromPoint(x,y)?.id==='chart';
+  }) ?? mobileCandles[Math.floor(mobileCandles.length*.45)]`);
   await tap(mobileCandleX,mobileCandleY);
-  assert.ok(await page("document.querySelector('#object-selection').textContent.includes('Candles') && !document.querySelector('#object-selection').hidden && !document.querySelector('#editor').open"));
+  assert.ok(await page("document.querySelector('#object-selection').textContent.includes('Candles') && !document.querySelector('#object-selection').hidden && !document.querySelector('#editor').open"),
+    JSON.stringify(await page("({touchEvents,selection:document.querySelector('#object-selection').textContent})")));
   await tap(mobileCandleX,mobileCandleY);
   try {await wait("document.querySelector('#editor').open");}
   catch (error) {throw new Error(JSON.stringify(await page("({touchEvents,selection:document.querySelector('#object-selection').textContent})")),{cause:error});}

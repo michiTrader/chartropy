@@ -884,6 +884,8 @@ export class CandleChart {
       ctx.fillRect(x(this.selected) - cell / 2, top, cell, mainBottom - top); ctx.restore();
     }
     this.hitPanels.push({...geometry,id:'main',range:this.range,layers:main,fromY});
+    if (this.drawingVisibility?.events!==false && this.drawingVisibility?.trades!==false)
+      this.drawTradePositions(geometry);
     const editing=movingDrawing || this.dragHandle?.anchor;
     for (const layer of main) if ((layer.placement==='below' || layer.order<0) &&
         !(editing && layer.id===this.editHandles?.id)) drawLayer(ctx,layer,geometry);
@@ -899,7 +901,7 @@ export class CandleChart {
     }
     ctx.restore();
     const footprint = main.some(layer => layer.kind === 'footprint' && layer.items.length);
-    const body = footprint ? Math.max(1, Math.min(3, cell * .1)) : Math.max(1, cell * (this.bodyWidth ?? .69));
+    const body = footprint ? Math.max(2, Math.min(14, cell * .12)) : Math.max(1, cell * (this.bodyWidth ?? .69));
     if (!higherOnly && candles.length && this.style === 'line') {
       ctx.strokeStyle = colors.signal;
       ctx.beginPath();
@@ -993,6 +995,65 @@ export class CandleChart {
         ctx.strokeStyle=colors.signal;ctx.lineWidth=2;ctx.stroke(); ctx.lineWidth=1;
       }
     }
+  }
+
+  drawTradePositions({x,y,first,last,cursor,left,right,top,bottom,colors}) {
+    const {ctx}=this;
+    for (const trade of this.recording.tradePositions ?? []) {
+      const end=Math.min(trade.end ?? cursor,cursor);
+      if (trade.start>last || end<first) continue;
+      const startPx=Math.max(left,x(trade.start));
+      const endPx=Math.min(right,x(end)+6);
+      if (endPx<=startPx) continue;
+      const entryY=y(trade.entry);
+      const closed=trade.end!==null && trade.end<=cursor;
+      const sides=[[trade.target,colors.up,'TP'],[trade.stop,colors.down,'SL']];
+      ctx.save();
+      for (const [price,tint,title] of sides) {
+        if (!Number.isFinite(price)) continue;
+        const py=y(price);
+        ctx.fillStyle=tint;
+        ctx.globalAlpha=.13;
+        ctx.fillRect(startPx,Math.min(py,entryY),endPx-startPx,Math.abs(py-entryY));
+        ctx.globalAlpha=.8;
+        this.line(startPx,py,endPx,py,tint);
+        if (py>top+8 && py<bottom-8 && endPx-startPx>=50)
+          this.tradeChip(title+' '+this.priceFormat.format(price),startPx,py,tint,right);
+      }
+      const side=trade.side==='long' ? colors.up : colors.down;
+      ctx.globalAlpha=.82;
+      if (trade.pending) ctx.setLineDash([4,3]);
+      this.line(startPx,entryY,endPx,entryY,side);
+      ctx.setLineDash([]);
+      if (closed) {
+        const exitY=y(trade.exit);
+        const tint=Number.isFinite(trade.pnl) ? (trade.pnl>=0 ? colors.up : colors.down) : colors.muted;
+        ctx.setLineDash([4,4]);
+        this.line(startPx,entryY,endPx,exitY,tint);
+        ctx.setLineDash([]);
+        this.marker(endPx-5,exitY,tint,'exit');
+      }
+      if (trade.start>=first && entryY>top+9 && entryY<bottom-9) {
+        const label=(trade.pending?'ORDEN ':'')+(trade.side==='long'?'LONG':'SHORT')+' '+this.priceFormat.format(trade.entry);
+        const pnl=closed && Number.isFinite(trade.pnl) ? '  ·  P&L '+trade.pnl.toFixed(2) : '';
+        this.tradeChip(label+pnl,startPx,entryY,side,right);
+      }
+      ctx.restore();
+    }
+  }
+
+  tradeChip(label,left,y,tint,right) {
+    const {ctx,colors}=this;
+    ctx.font='600 10px system-ui';
+    ctx.textAlign='left';
+    const width=Math.min(ctx.measureText(label).width+10,right-left);
+    if (width<10) return;
+    ctx.fillStyle=colors.paper;
+    ctx.fillRect(left,y-8,width,16);
+    ctx.strokeStyle=tint;
+    ctx.strokeRect(left,y-8,width,16);
+    ctx.fillStyle=tint;
+    ctx.fillText(label,left+5,y,width-9);
   }
 
   drawTimelineMarkers(x,first,last) {
@@ -1112,7 +1173,7 @@ export class CandleChart {
     }
     const value=pane.fromY(cy);
     if (this.priceTag) this.priceLabel(frame.axisRight + 2, cy, this.priceFormat.format(value), color);
-    const label = axisTime.format(this.recording.times[i]);
+    const label=this.timeText(i);
     ctx.font = axisFont;
     const w = ctx.measureText(label).width + 10;
     this.priceLabel(clamp(cx-w/2,frame.left,Math.max(frame.left,this.timeLabelRight()-w)),frame.bottom+17,label,color);
@@ -1159,6 +1220,10 @@ export class CandleChart {
     return levelsByBar.get(previous) ?? [];
   }
 
+  timeText(index, times=this.recording.times) {
+    return this.recording?.axisLabels?.[index] ?? axisTime.format(times[index]);
+  }
+
   axes({first, last, x, y, low, high, separate, log, skipPrice}, times, levelLabels) {
     const {ctx, colors} = this;
     const {left, right, axisRight, top, bottom, cell} = this.frame;
@@ -1181,7 +1246,7 @@ export class CandleChart {
       const center = x(index);
       if (center < left || center > right) continue;
       if (this.showGrid !== false) this.line(center, top, center, bottom, colors.line);
-      const label = axisTime.format(times[index]);
+      const label=this.timeText(index,times);
       const half = ctx.measureText(label).width / 2;
       if (center-half>=Math.max(left,previousRight+8) && center+half<=this.timeLabelRight()) {
         ctx.fillText(label, center, bottom + 17);
