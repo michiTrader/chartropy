@@ -118,17 +118,7 @@ const library = drawingLibrary(chart,{
   times:()=>state.base.times,
   choose:tool=>toolsRail.choose(tool),
   favorites:(items,visible)=>toolsRail.setFavorites(items,visible),
-  update(id, patch) {
-    const layer=state.zones.find(drawing=>drawing.id===id);
-    if (!layer) return;
-    rememberDrawings();
-    Object.assign(layer,patch);
-    if ('anchors' in patch && layer.manualTool==='horizontal-segment')
-      layer.anchors=layer.anchors.map(anchor=>({...anchor,value:layer.anchors[0].value}));
-    if ('text' in patch || 'anchors' in patch) Object.assign(layer,drawingGeometry(layer.manualTool,layer.anchors,layer.items[0].availableAt,layer.text));
-    showDrawings();
-    if (('anchors' in patch || 'locked' in patch) && state.activeDrawing===id) editDrawing(id);
-  },
+  update:updateDrawing,
   remove:removeDrawing,
   select:editDrawing,
   clone:cloneDrawing,
@@ -139,8 +129,9 @@ const library = drawingLibrary(chart,{
     const {locked,keep,scope}=options;
     state.lockDrawings=locked;
     state.keepDrawing=keep;
-    chart.drawingVisibility={widgets:scope!=='all',drawings:!['drawings','all'].includes(scope),
-      indicators:!['indicators','all'].includes(scope),events:!['events','all'].includes(scope)};
+    Object.assign(chart.drawingVisibility,{widgets:scope!=='all',drawings:!['drawings','all'].includes(scope),
+      indicators:!['indicators','all'].includes(scope),events:!['events','all'].includes(scope)});
+    syncChartVisibility();
     if (locked || !chart.drawingVisibility.drawings) setDrawing(false);
     if (state.widgets) state.widgets(state.widgetCursor);
     inspectBar(state.hover);
@@ -197,26 +188,60 @@ const openEditor = chartEditor(chart, {
   }
 });
 
+function updateDrawing(id,patch) {
+  const layer=state.zones.find(drawing=>drawing.id===id);
+  if (!layer) return;
+  rememberDrawings();
+  Object.assign(layer,patch);
+  if ('anchors' in patch && layer.manualTool==='horizontal-segment')
+    layer.anchors=layer.anchors.map(anchor=>({...anchor,value:layer.anchors[0].value}));
+  if ('text' in patch || 'anchors' in patch)
+    Object.assign(layer,drawingGeometry(layer.manualTool,layer.anchors,layer.items[0].availableAt,layer.text));
+  showDrawings();
+  if (('anchors' in patch || 'locked' in patch) && state.activeDrawing===id) editDrawing(id);
+}
+
 function editDrawing(id) {
     const layer = state.zones.find(l=>l.id===id);
     if (!layer || state.lockDrawings) return;
     const message=layer.locked ? 'Los puntos de este dibujo están bloqueados.' :
-      'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.';
+      'Arrastra el dibujo para moverlo o un punto para editarlo.';
     setDrawing(false,message);
     state.activeDrawing=id;
     library.context();
     const anchors = layer.anchors.map(p=>({...p}));
-    chart.editHandles = {id,anchors,locked:layer.locked,preview(key, anchor) {
-      const draft=moveAnchors(layer.manualTool,anchors,key,anchor);
-      return drawingPreview(layer.manualTool,draft,layer.text,{...layer,...chart.layerStyles.get(id)});
-    },move(key,anchor) {
+    function preview(points) {
+      return drawingPreview(layer.manualTool,points,layer.text,{...layer,...chart.layerStyles.get(id)});
+    }
+    function move(points) {
+      if (layer.locked) return;
       rememberDrawings();
-      anchors.splice(0,anchors.length,...moveAnchors(layer.manualTool,anchors,key,anchor));
-      Object.assign(layer, drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.text));
-      layer.anchors = [...anchors]; showDrawings();
-    }};
+      anchors.splice(0,anchors.length,...points);
+      Object.assign(layer,drawingGeometry(layer.manualTool,anchors,layer.items[0].availableAt,layer.text));
+      layer.anchors=[...anchors];
+      showDrawings();
+    }
+    chart.editHandles={
+      id,anchors,locked:layer.locked,
+      preview:(key,anchor)=>preview(moveAnchors(layer.manualTool,anchors,key,anchor)),
+      move:(key,anchor)=>move(moveAnchors(layer.manualTool,anchors,key,anchor)),
+      translate:(bars,pixels,pane)=>translateDrawing(anchors,bars,pixels,pane),
+      previewAll:preview,moveAll:move
+    };
     element('finish-edit').hidden=false;
     chart.schedule();
+}
+
+function translateDrawing(anchors,bars,pixels,pane) {
+  const coordinates=anchors.map(point=>chart.indexForTime(point.time)+(point.xOffset ?? 0));
+  const first=Math.min(...coordinates), last=Math.max(...coordinates);
+  const boundary=chart.count-.51;
+  const shift=Math.min(Math.max(0,boundary-last),Math.max(Math.min(0,-.49-first),bars));
+  return anchors.map((point,i)=>{
+    const coordinate=coordinates[i]+shift;
+    const index=Math.min(chart.count-1,Math.max(0,Math.round(coordinate)));
+    return {time:chart.recording.times[index],value:pane.fromY(pane.y(point.value)+pixels),xOffset:coordinate-index};
+  });
 }
 
 function moveAnchors(tool, anchors, key, anchor) {
@@ -229,7 +254,11 @@ function put(id, value) { controls[id].textContent = value; }
 function setDrawing(active, message = '') {
   chart.editHandles=null;
   state.activeDrawing=null;
-  if (active) {chart.setSelectedObject(null);if (chart.focusedPane && chart.focusedPane!=='main') chart.togglePane(null);}
+  if (active) {
+    chart.clearTouchCursor();
+    chart.setSelectedObject(null);
+    if (chart.focusedPane && chart.focusedPane!=='main') chart.togglePane(null);
+  }
   library.context();
   if (active) toolsRail.off();
   toolsRail.activate(active ? element('drawing-tool').value : null);
@@ -698,6 +727,7 @@ function load(recording, source) {
 
 function renderToggles(toggles=element('layer-toggles')) {
   const recording=state.recording;
+  const inTree=toggles.id==='object-tree-list';
   toggles.replaceChildren();
   const groups=new Map();
   for (const layer of recording.layers) {
@@ -708,33 +738,66 @@ function renderToggles(toggles=element('layer-toggles')) {
   for (const members of groups.values()) {
     const layer=members.find(l=>l.referenceValue==null) ?? members[0];
     const name=layer.groupName ?? layer.name;
-    const label = document.createElement('label');
-    const input = document.createElement('input');
     const widget=['table','button'].includes(layer.kind);
-    input.type='checkbox';input.checked=members.some(item=>!chart.hiddenLayers.has(item.id));
-    input.addEventListener('change', () => {
-      const drawing=state.zones.find(item=>item.id===layer.id);
+    const drawing=state.zones.find(item=>item.id===layer.id);
+    const visible=members.some(item=>!chart.hiddenLayers.has(item.id));
+    function setVisible(value) {
       if (drawing) {
-        rememberDrawings();
-        drawing.visible=input.checked;
-        showDrawings();
-        return;
+        if (!value && state.activeDrawing===drawing.id) setDrawing(false);
+        updateDrawing(drawing.id,{visible:value});
+      } else {
+        for (const member of members) chart.setLayerVisible(member.id,value);
+        if (widget) state.widgets(state.widgetCursor);
+        else if (value && layer.kind==='footprint') chart.focusFootprint();
+        selectBar(state.selected);
+        if (inTree) renderToggles();
+        else updateObjectTree();
       }
-      for (const member of members) chart.setLayerVisible(member.id,input.checked);
-      if (widget) state.widgets(state.widgetCursor);
-      else if (input.checked && layer.kind==='footprint') chart.focusFootprint();
-      selectBar(state.selected);
-      if (toggles!==element('layer-toggles')) renderToggles();
-      else updateObjectTree();
-    });
-    label.append(input, ' ' + name);
-    const row = document.createElement('div'); row.className = 'layer-row';
+    }
+    const row=document.createElement('div');
+    row.className='layer-row';
+    if (inTree) {
+      row.dataset.objectId=layer.id;
+      row.dataset.visible=String(visible);
+      row.dataset.selected=String(drawing?.id===state.activeDrawing);
+      const title=document.createElement('span');
+      title.className='object-name';
+      title.textContent=name;
+      row.append(title);
+      if (drawing) row.append(treeButton('lock-mark',drawing.locked ? 'Desbloquear' : 'Bloquear',drawing.locked,
+        ()=>updateDrawing(drawing.id,{locked:!drawing.locked})));
+      row.append(treeButton('eye-mark',visible ? 'Ocultar' : 'Mostrar',!visible,()=>setVisible(!visible)));
+    } else {
+      const label=document.createElement('label');
+      const input=document.createElement('input');
+      input.type='checkbox';
+      input.checked=visible;
+      input.onchange=()=>setVisible(input.checked);
+      label.append(input,' '+name);
+      row.append(label);
+    }
+    function treeButton(icon,action,pressed,run) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.setAttribute('aria-label',action+' '+name);
+      button.setAttribute('aria-pressed',String(Boolean(pressed)));
+      button.title=action;
+      const mark=document.createElement('i');
+      mark.className=icon;
+      mark.setAttribute('aria-hidden','true');
+      button.append(mark);
+      button.onclick=()=>{
+        run();
+        const updated=[...toggles.querySelectorAll('[data-object-id]')].find(item=>item.dataset.objectId===layer.id);
+        updated?.querySelector('.'+icon)?.parentElement.focus({preventScroll:true});
+      };
+      return button;
+    }
     const settings = document.createElement('button');
     settings.textContent='⋯';settings.setAttribute('aria-label','Settings · '+name);
     settings.onclick=()=>{element('object-tree').close();openEditor(layer.id);};
-    row.append(label);
     if (!widget) row.append(settings);
-    else row.append(Object.assign(document.createElement('small'),{textContent:'Widget'}));
+    else if (!inTree) row.append(Object.assign(document.createElement('small'),{textContent:'Widget'}));
     toggles.append(row);
   }
   if (toggles===element('layer-toggles')) {
@@ -798,6 +861,7 @@ element('open-indicator-picker').onclick=()=>{
 element('indicator-search').oninput=renderIndicatorPicker;
 function openObjectTree() {
   closeMenu('chart-menu');
+  element('object-tree-symbol').textContent=state.recording.symbol+' · '+state.recording.timeframe;
   element('object-tree').showModal();
   updateObjectTree();
 }
@@ -805,7 +869,6 @@ element('open-object-tree').onclick=openObjectTree;
 element('open-chart-appearance').onclick=()=>{closeMenu('chart-menu');openEditor();};
 element('restore-panes').onclick=()=>chart.togglePane(null);
 element('superimpose-wicks').onchange=event=>{chart.superimposeWicks=event.target.checked;chart.schedule();};
-element('draw-magnet').onclick=()=>element('tools-rail').querySelector('[aria-keyshortcuts=M]').click();
 function hideDrawing() {
   const drawing=state.zones.find(item=>item.id===state.activeDrawing);
   if (!drawing) return;
@@ -814,7 +877,35 @@ function hideDrawing() {
   setDrawing(false);
   showDrawings();
 }
-element('draw-visibility').onclick=hideDrawing;
+const visibilityMenu=element('chart-visibility');
+const visibilityControls=[['indicators','indicadores'],['trades','posiciones y órdenes']];
+function syncChartVisibility() {
+  const anyHidden=visibilityControls.some(([key])=>chart.drawingVisibility[key]===false);
+  element('draw-visibility').dataset.obscured=String(anyHidden);
+  for (const [key,name] of visibilityControls) {
+    const hidden=chart.drawingVisibility[key]===false;
+    const button=element('visibility-'+key);
+    button.textContent=(hidden ? 'Mostrar ' : 'Ocultar ')+name;
+    button.setAttribute('aria-pressed',String(hidden));
+  }
+}
+for (const [key] of visibilityControls) element('visibility-'+key).onclick=()=>{
+  chart.drawingVisibility[key]=chart.drawingVisibility[key]===false;
+  syncChartVisibility();
+  if (key==='indicators' && chart.drawingVisibility.indicators===false && chart.selectedObject?.id!=='candles')
+    chart.setSelectedObject(null);
+  selectBar(state.selected);
+  chart.schedule();
+};
+function positionVisibilityMenu() {
+  if (!visibilityMenu.matches(':popover-open')) return;
+  const anchor=element('draw-visibility').getBoundingClientRect();
+  visibilityMenu.style.left=Math.max(8,Math.min(anchor.right-visibilityMenu.offsetWidth,innerWidth-visibilityMenu.offsetWidth-8))+'px';
+  const above=anchor.top-visibilityMenu.offsetHeight-6;
+  visibilityMenu.style.top=(above>=8 ? above : Math.min(anchor.bottom+6,innerHeight-visibilityMenu.offsetHeight-8))+'px';
+}
+visibilityMenu.addEventListener('toggle',positionVisibilityMenu);
+window.addEventListener('resize',positionVisibilityMenu);
 function orderDrawing(front) {
   const drawing=state.zones.find(item=>item.id===state.activeDrawing);
   if (!drawing) return;
@@ -939,7 +1030,10 @@ element('finish-edit').onclick=()=>{
   else setDrawing(false);
 };
 document.addEventListener('keydown', event=>{
-  if (event.key==='Escape' && (state.drawing || chart.editHandles)) setDrawing(false);
+  if (event.key==='Escape') {
+    if (state.drawing || chart.editHandles) setDrawing(false);
+    chart.clearTouchCursor();
+  }
   if (event.key==='Tab' && chart.editHandles && event.target===controls.chart) setDrawing(false);
   if (event.key==='Enter' && event.target===controls.chart && pathTool() && state.drawing?.length>=minimumPoints(element('drawing-tool').value)) { event.preventDefault(); commitDrawing(); }
 });
@@ -968,7 +1062,7 @@ for (const field of document.querySelectorAll('[data-margin]')) {
   });
 }
 element('return-latest').onclick=()=>chart.setOffset(chart.maxOffset);
-element('scale-auto').onclick=()=>{chart.axisRanges.delete('main');chart.schedule();};
+element('scale-auto').onclick=()=>chart.setAutoPrice(chart.axisRanges.has('main'));
 element('scale-log').onclick=()=>chart.setPriceScale(chart.priceScale==='log'?'linear':'log');
 element('focus-chart').onclick=event=>{
   const enabled=document.body.classList.toggle('chart-focus');

@@ -85,7 +85,7 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     byId('editor-title').textContent = layer ? layer.groupName ?? layer.name : 'Apariencia del gráfico';
     if (!layer) {
       select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
-      select('Paneles de dibujos',[['light','Claros'],['theme','Paleta del gráfico']],drawingSurface(),setDrawingSurface);
+      select('Color de barras de dibujo',[['theme','Tema del gráfico'],['light','Siempre claro']],drawingSurface(),setDrawingSurface);
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
         field(label, 'color', chart.colors[key], value => {
           document.documentElement.style.setProperty('--'+key,value);
@@ -93,9 +93,9 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
           chart.refreshTheme();
         });
       }
-      select('Tipo de cursor',[['free','Cruz'],['dot','Punto'],['arrow','Flecha'],['off','Mano'],['erase','Borrador']],
+      select('Cursor de ratón',[['free','Cruz'],['dot','Punto'],['arrow','Flecha'],['off','Mano'],['erase','Borrador']],
         chart.crosshair==='snap' ? 'free' : chart.crosshair,value=>{chart.setCursor({mode:value});syncCursor();});
-      select('Arrastre táctil',[['relative','Cursor relativo'],['direct','Cursor bajo el dedo'],['pan','Desplazar el gráfico']],
+      select('Movimiento de la cruz táctil',[['relative','Relativo al arrastre'],['direct','Bajo el dedo']],
         chart.cursorOptions.touch,value=>chart.setCursor({touch:value}));
       select('Movimiento táctil',[['both','Ambos ejes'],['x','Solo horizontal'],['y','Solo vertical']],
         chart.cursorOptions.movement,value=>chart.setCursor({movement:value}));

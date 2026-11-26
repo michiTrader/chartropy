@@ -127,36 +127,47 @@ canvas {
 canvas:active { cursor: grabbing; }
 .chart-body {position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;min-width:0;}
 .chart-stage { position: relative; min-width:0; }
-.tools-rail {display:flex;flex-direction:column;gap:4px;padding:5px 3px 5px 0;border-right:1px solid var(--line);min-width:0;}
-.tool-strip {display:flex;flex-direction:column;gap:4px;min-width:0;}
+.tools-rail {
+  --tool-slot:36px;
+  display:flex;flex-direction:column;align-self:start;width:max-content;max-width:100%;max-height:100%;
+  gap:2px;padding:3px;border-radius:12px;background:var(--drawing-panel);color:var(--drawing-ink);
+}
+.tool-strip,.tool-group {display:flex;flex-direction:column;min-width:0;}
+.tool-strip {max-height:calc(8 * var(--tool-slot));min-height:0;touch-action:pan-y;--fade-direction:to bottom;}
+.tool-group {position:relative;flex:none;}
+.tool-group + .tool-group::before {
+  position:absolute;inset:0 7px auto;height:1px;background:var(--drawing-divider);content:'';pointer-events:none;
+}
+.toolbar-scroll {
+  overflow:auto;scrollbar-width:none;
+  mask-image:linear-gradient(var(--fade-direction,to right),var(--fade-start,#000),#000 13px,#000 calc(100% - 13px),var(--fade-end,#000));
+}
+.toolbar-scroll[data-can-scroll-back] {--fade-start:transparent;}
+.toolbar-scroll[data-can-scroll-forward] {--fade-end:transparent;}
+.tools-rail[data-scroll-axis=horizontal],.tools-rail[data-scroll-axis=horizontal] :is(.tool-strip,.tool-group) {flex-direction:row;}
+.tools-rail[data-scroll-axis=horizontal] .tool-strip {
+  --fade-direction:to right;max-width:calc(8 * var(--tool-slot));max-height:none;touch-action:pan-x;
+}
+.tools-rail[data-scroll-axis=horizontal] .tool-group + .tool-group::before {inset:7px auto 7px 0;height:auto;width:1px;}
 .drawing-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
 .drawing-actions:not(:has(:not([hidden]))) {display:none;}
-.tools-rail button {position:relative;flex:none;width:34px;min-height:32px;padding:0;border:0;
-  background:transparent;font-size:1.05rem;line-height:1;}
-.tools-rail button:is(:hover,[aria-pressed=true]) {background:var(--tint);color:var(--accent);}
-.tools-rail .tool-grip {cursor:grab;touch-action:none;color:var(--muted);}
+.tools-rail button {display:grid;place-items:center;position:relative;flex:none;width:var(--tool-slot);
+  height:var(--tool-slot);min-height:0;padding:0;border:0;color:inherit;background:transparent;font-size:1.05rem;line-height:1;}
+.tools-rail button:is(:hover,[aria-pressed=true]) {background:var(--drawing-active);color:var(--drawing-accent);}
+.tools-rail .tool-grip {cursor:grab;touch-action:none;color:var(--drawing-muted);}
+@media (pointer:coarse) {.tools-rail .mouse-tools {display:none;}}
 .icon-magnet::before {content:'';display:block;box-sizing:border-box;width:17px;height:18px;margin:auto;
   border:4px solid currentColor;border-bottom:0;border-radius:8px 8px 0 0;}
 button.icon-magnet {position:relative;}
 .icon-pan::before {content:'';display:block;width:19px;height:19px;margin:auto;background:currentColor;
   clip-path:polygon(50% 0,68% 18%,56% 18%,56% 44%,82% 44%,82% 32%,100% 50%,82% 68%,82% 56%,56% 56%,56% 82%,68% 82%,50% 100%,32% 82%,44% 82%,44% 56%,18% 56%,18% 68%,0 50%,18% 32%,18% 44%,44% 44%,44% 18%,32% 18%);}
-.chart-body[data-tools=floating] .tools-rail[data-orientation=vertical] {flex-direction:column;max-height:100%;}
-.chart-body[data-tools=floating] .tools-rail[data-orientation=vertical] .tool-strip {flex-direction:column;overflow:auto;touch-action:pan-y;}
-.chart-body[data-tools=side] .tools-rail[data-orientation=horizontal] {align-self:start;flex-direction:row;min-width:0;}
-.chart-body[data-tools=side]:has(.tools-rail[data-orientation=horizontal]) {grid-template-columns:minmax(0,1fr);}
-.chart-body[data-tools=side] .tools-rail[data-orientation=horizontal] .tool-strip {flex-direction:row;overflow:auto;touch-action:pan-x;}
+
 .favorite-tools[data-orientation=horizontal] {flex-direction:row;}
 .favorite-tools[data-orientation=horizontal] #favorite-tool-list {display:flex;touch-action:pan-x;}
-.tool-family::before {content:'▾';position:absolute;right:2px;bottom:1px;font-size:.58rem;color:var(--muted);}
-.chart-body:is([data-tools=above],[data-tools=floating]) {grid-template-columns:minmax(0,1fr);}
-.chart-body:is([data-tools=above],[data-tools=floating]) .tools-rail {flex-direction:row;border-right:0;}
-.chart-body:is([data-tools=above],[data-tools=floating]) .tool-strip {flex-direction:row;overflow-x:auto;scrollbar-width:thin;touch-action:pan-x;}
-.chart-body[data-tools=floating] .tools-rail {position:absolute;z-index:5;width:max-content;max-width:100%;padding:4px;border:0;
-  border-radius:13px;background:var(--drawing-panel);color:var(--drawing-ink);box-shadow:var(--drawing-shadow);}
-.chart-body[data-tools=floating] .tools-rail button {color:inherit;}
-.chart-body[data-tools=floating] .tools-rail button:is(:hover,[aria-pressed=true]) {background:var(--drawing-active);color:var(--drawing-accent);}
-.chart-body[data-tools=floating] .tools-rail .tool-family::before {color:var(--drawing-muted);}
-.chart-body[data-tools=above] .tools-rail {border-bottom:1px solid var(--line);}
+.tool-family::before {content:'▾';position:absolute;right:2px;bottom:1px;font-size:.58rem;color:var(--drawing-muted);}
+.chart-body:is([data-tools=above],[data-tools=floating]),
+.chart-body:has(.tools-rail[data-scroll-axis=horizontal]) {grid-template-columns:minmax(0,1fr);}
+.chart-body[data-tools=floating] .tools-rail {position:absolute;z-index:5;box-shadow:var(--drawing-shadow);}
 .tool-options {position:fixed;inset:auto;margin:0;overflow:auto;max-width:calc(100vw - 8px);max-height:65vh;padding:4px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--paper);box-shadow:0 8px 30px #0006;z-index:8;}
 .tool-options:popover-open {display:grid;}
 .tool-options button {min-height:34px;text-align:left;border:0;}
@@ -170,10 +181,7 @@ dialog {max-height:85vh;overflow:auto;}
 .workspace {grid-template-columns:minmax(0,1fr) minmax(215px,var(--sidebar-width,27%));}
 @media (max-width:730px) {
   .workspace {grid-template-columns:minmax(0,1fr);}
-  .chart-body {grid-template-columns:minmax(0,1fr);}
-  .tools-rail {flex-direction:row;border-right:0;border-bottom:1px solid var(--line);}
-  .tool-strip {flex-direction:row;overflow-x:auto;scrollbar-width:thin;touch-action:pan-x;}
-  .tools-rail button {width:36px;min-height:38px;}
+  .chart-body {gap:3px;}
   #workspace-settings {display:none;}
 }
 .chart-summary, .hover-tooltip {
@@ -307,12 +315,13 @@ html[data-drawing-surface=light] .drawing-sheet {
   max-width:calc(100% - 10px);padding:3px;border:0;border-radius:13px;
   background:var(--drawing-panel);color:var(--drawing-ink);box-shadow:var(--drawing-shadow);
 }
-.selected-drawing {top:47px;left:8px;white-space:nowrap;overflow-x:auto;scrollbar-width:none;touch-action:pan-x;}
+.selected-drawing {top:47px;left:8px;white-space:nowrap;}
+.drawing-option-strip {display:flex;align-items:center;gap:2px;min-width:0;touch-action:pan-x;}
 .selected-drawing button,.favorite-tools button {
   flex:none;display:grid;place-items:center;min-width:38px;min-height:37px;padding:0 6px;border:0;border-radius:8px;
   background:transparent;color:inherit;font-size:1rem;line-height:1;
 }
-.selected-drawing button:is(:hover,[aria-expanded=true]),.favorite-tools button:hover {
+.selected-drawing button:is(:hover,[aria-expanded=true],[aria-pressed=true]),.favorite-tools button:hover {
   background:var(--drawing-active);color:var(--drawing-accent);
 }
 .selected-drawing button:focus-visible,.favorite-tools button:focus-visible {
@@ -324,8 +333,18 @@ html[data-drawing-surface=light] .drawing-sheet {
 .selected-drawing[data-placement=above] {position:relative;inset:auto!important;margin:0 2px 4px;max-width:100%;box-shadow:none;}
 .object-selection {position:absolute;z-index:2;right:var(--price-axis-space,62px);top:calc(55px + var(--options-dock-height,0px));padding:1px 6px;min-height:23px;border-color:var(--signal);font-size:.75rem;color:var(--signal);}
 #draw-context-grip,#favorite-grip {cursor:grab;touch-action:none;color:var(--drawing-muted);}
-.grip-mark {width:12px;height:13px;border-block:2px solid currentColor;position:relative;}
-.grip-mark::before {content:'';position:absolute;inset:4px 0 auto;border-top:2px solid currentColor;}
+.grip-mark {width:10px;height:15px;
+  background:radial-gradient(circle at center,currentColor 1px,transparent 1.45px) 0 0/5px 5px;}
+.lock-mark,.eye-mark {position:relative;display:inline-block;color:inherit;}
+.lock-mark {width:13px;height:10px;margin-top:5px;border:1.5px solid currentColor;border-radius:3px;}
+.lock-mark::before {content:'';position:absolute;bottom:100%;left:3px;width:6px;height:7px;
+  border:1.5px solid currentColor;border-bottom:0;border-radius:5px 5px 0 0;transform:translateX(2px) rotate(19deg);transform-origin:bottom left;}
+[aria-pressed=true]>.lock-mark::before {left:1.5px;transform:none;}
+.lock-mark::after {content:'';position:absolute;left:calc(50% - 1px);top:3px;width:2px;height:3px;border-radius:1px;background:currentColor;}
+.eye-mark {width:17px;height:11px;border:1.5px solid currentColor;border-radius:80% 80%;}
+.eye-mark::before {content:'';position:absolute;inset:2px 5px;border-radius:50%;background:currentColor;}
+:is([aria-pressed=true],[data-obscured=true])>.eye-mark::after {content:'';position:absolute;width:19px;left:-2px;top:3px;
+  border-top:1.5px solid currentColor;transform:rotate(-43deg);}
 .template-mark {width:16px;height:17px;position:relative;border:1.5px solid currentColor;border-radius:3px;}
 .template-mark::before,.template-mark::after {content:'';position:absolute;left:3px;right:3px;border-top:1.5px solid currentColor;}
 .template-mark::before {top:4px;}
@@ -409,7 +428,7 @@ html[data-drawing-surface=light] .drawing-sheet {
 .favorite-tools {top:94px;left:8px;flex-direction:column;max-height:70%;}
 #favorite-tool-list {display:grid;gap:3px;overflow:auto;scrollbar-width:thin;min-height:0;}
 #favorite-tool-list button {min-width:35px;}
-.chart-actions {display:flex;justify-content:flex-end;align-items:center;gap:4px;padding:3px 5px;border-top:1px solid var(--line);}
+.chart-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:3px;padding:3px 5px;border-top:1px solid var(--line);}
 .chart-actions>button:first-child {margin-right:auto;}
 .chart-actions button {border:0;background:transparent;padding:2px 8px;min-height:35px;}
 .drawing-quick-actions {display:flex;align-items:center;gap:2px;padding-inline:3px;border-inline:1px solid var(--line);}
@@ -423,7 +442,12 @@ html[data-drawing-surface=light] .drawing-sheet {
 .example-picker {overflow:auto;}
 #add-indicator-list,#study-examples {display:flex;flex-wrap:wrap;gap:6px;}
 #object-tree-list {overflow:auto;}
-#object-tree-list .layer-row {padding:8px 2px;border-top:1px solid var(--line);}
+#object-tree-symbol {font-weight:650;padding:4px 6px;}
+#object-tree-list .layer-row {justify-content:flex-start;padding:3px 4px;border-top:1px solid var(--line);gap:4px;}
+#object-tree-list .object-name {flex:1;min-width:0;overflow-wrap:anywhere;}
+#object-tree-list [data-visible=false] .object-name {color:var(--muted);}
+#object-tree-list [data-selected=true] {background:var(--tint);}
+#object-tree-list .layer-row button {flex:none;display:grid;place-items:center;min-width:36px;min-height:36px;border:0;background:transparent;}
 #editor-fields {max-height:65dvh;overflow:auto;}
 #editor-fields .indicator-visibility-row {display:grid;grid-template-columns:1fr 50px 50px;gap:6px;align-items:center;}
 #editor-fields .indicator-visibility-row label {justify-content:flex-start;}
@@ -446,10 +470,6 @@ body.chart-focus #chart {height:clamp(350px,74dvh,1000px);}
   .selected-drawing {max-width:calc(100% - 12px);}
   .selected-drawing button,.favorite-tools button {min-height:34px;}
   #demo {padding-inline:2px;}
-  .chart-body[data-tools=side]:has(.tools-rail[data-orientation=vertical]) {grid-template-columns:auto minmax(0,1fr);gap:2px;}
-  .chart-body[data-tools=side] .tools-rail[data-orientation=vertical],
-  .chart-body[data-tools=side] .tools-rail[data-orientation=vertical] .tool-strip {flex-direction:column;}
-  .chart-body[data-tools=side] .tools-rail[data-orientation=vertical] .tool-strip {overflow:auto;max-height:48dvh;touch-action:pan-y;}
   .chart-actions button {padding-inline:6px;}
   .axis-shortcuts button {min-height:26px;width:27px;}
 }

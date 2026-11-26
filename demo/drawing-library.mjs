@@ -1,5 +1,5 @@
 import {drawingCatalog,drawingById,defaultFavorites} from '../src/drawings.mjs';
-import {positionToolbar} from '../src/toolbar-position.mjs';
+import {positionToolbar,watchToolbarScroll} from '../src/toolbar-position.mjs';
 
 const byId=id=>document.getElementById(id);
 const key='chartropy.drawings.v1';
@@ -47,7 +47,7 @@ export function drawingLibrary(chart,callbacks) {
   saved.recordings=empty(saved.recordings);
   saved.templates=empty(saved.templates);
   saved.favorites=Array.isArray(saved.favorites) ? saved.favorites : [...defaultFavorites];
-  document.documentElement.dataset.drawingSurface=saved.surface ?? 'light';
+  document.documentElement.dataset.drawingSurface=saved.surface ?? 'theme';
   const catalog=byId('drawing-library'), manager=byId('drawing-manager'), editor=byId('drawing-inspector');
   const tabs=byId('drawing-tabs'), cards=byId('drawing-cards'), search=byId('drawing-search');
   const controls={locked:false,keep:false,scope:'visible'};
@@ -320,6 +320,8 @@ export function drawingLibrary(chart,callbacks) {
 
   const context=byId('selected-drawing');
   const grip=byId('draw-context-grip');
+  watchToolbarScroll(context.querySelector('.drawing-option-strip'),context);
+  const lock=byId('draw-context-lock');
   const more=byId('drawing-more');
   const palette=byId('drawing-colors');
   const paletteButton=byId('draw-context-color');
@@ -341,13 +343,16 @@ export function drawingLibrary(chart,callbacks) {
   function renderContext() {
     selected=callbacks.all()?.find(layer=>layer.id===callbacks.drawing());
     context.hidden=!selected;
-    byId('drawing-quick-actions').hidden=!selected;
+    byId('draw-order-menu').hidden=!selected;
     if (!selected) {
       for (const menu of menus) menu.hidePopover();
       if (more.open) more.close();
       return;
     }
     context.setAttribute('aria-label','Editar '+selected.name);
+    lock.title=selected.locked ? 'Desbloquear dibujo' : 'Bloquear dibujo';
+    lock.setAttribute('aria-label',lock.title);
+    lock.setAttribute('aria-pressed',String(Boolean(selected.locked)));
     paletteButton.style.setProperty('--drawing-color',selected.color ?? '#93a9d0');
     paletteButton.style.setProperty('--drawing-opacity',selected.opacity ?? 1);
     byId('draw-context-width').textContent=(selected.width ?? 1.5)+' px';
@@ -512,6 +517,7 @@ export function drawingLibrary(chart,callbacks) {
     if (drawing) confirmRemove(drawing.name,()=>callbacks.remove(drawing.id));
   }
   byId('draw-context-delete').onclick=removeSelected;
+  lock.onclick=()=>{if (selected) callbacks.update(selected.id,{locked:!selected.locked});};
   bindMenu(template,'draw-context-template');
   byId('draw-context-more').onclick=()=>{
     if (!selected) return;
@@ -578,7 +584,7 @@ export function drawingLibrary(chart,callbacks) {
   byId('save-drawing-template').onclick=()=>editTemplates(true);
   byId('apply-drawing-template').onclick=()=>editTemplates(false);
   return {save,restore,edit,context:renderContext,template:defaultStyle,
-    surface:()=>saved.surface ?? 'light', setSurface(value) {
+    surface:()=>saved.surface ?? 'theme', setSurface(value) {
       saved.surface=value;
       document.documentElement.dataset.drawingSurface=value;
       store(saved);

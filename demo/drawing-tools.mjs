@@ -1,4 +1,4 @@
-import {positionToolbar} from '../src/toolbar-position.mjs';
+import {positionToolbar,watchToolbarScroll} from '../src/toolbar-position.mjs';
 import {drawingById} from '../src/drawings.mjs';
 
 const id = name => document.getElementById(name);
@@ -7,18 +7,36 @@ export function drawingTools(chart, {choose, cancel}) {
   function selectTool(tool) {off();choose(tool);}
   const rail = id('tools-rail');
   const strip=document.createElement('div');
-  strip.className='tool-strip';
+  strip.className='tool-strip toolbar-scroll';
   const menu=id('tool-options');
   const handle=document.createElement('button');
-  handle.type='button';handle.className='tool-grip';handle.textContent='⠿';
+  handle.type='button';handle.className='tool-grip';
+  const gripMark=document.createElement('i');
+  gripMark.className='grip-mark';
+  gripMark.setAttribute('aria-hidden','true');
+  handle.append(gripMark);
   handle.title='Drag to move · Double-tap to dock';
   handle.setAttribute('aria-label','Mover barra de herramientas');
   rail.append(handle,strip);
   const placement=id('toolbar-placement');
-  const place=positionToolbar(rail,rail.parentElement,handle,value=>{placement.value=value;});
+  const place=positionToolbar(rail,rail.parentElement,handle,value=>{
+    placement.value=value;
+    updateToolAxis();
+  });
   placement.onchange=()=>place(placement.value);
-  id('toolbar-orientation').onchange=event=>{rail.dataset.orientation=event.target.value;favorites.dataset.orientation=event.target.value;};
   rail.dataset.orientation='vertical';
+  const updateScroll=watchToolbarScroll(strip,rail);
+  function updateToolAxis() {
+    const next=rail.dataset.placement==='above' ? 'horizontal' : rail.dataset.orientation;
+    if (rail.dataset.scrollAxis!==next) strip.scrollTop=strip.scrollLeft=0;
+    rail.dataset.scrollAxis=next;
+    updateScroll();
+  }
+  rail.dataset.scrollAxis='vertical';
+  id('toolbar-orientation').onchange=event=>{
+    rail.dataset.orientation=favorites.dataset.orientation=event.target.value;
+    updateToolAxis();
+  };
   const board = id('whiteboard');
   const favorites=id('favorite-tools');
   const favoriteGrip=id('favorite-grip');
@@ -27,6 +45,14 @@ export function drawingTools(chart, {choose, cancel}) {
   const strokes = [];
   const actions = new Map();
   let activeStroke;
+  let group;
+  function section(label) {
+    group=document.createElement('div');
+    group.className='tool-group';
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label',label);
+    strip.append(group);
+  }
 
   function renderBoard() {
     if (board.hidden) return;
@@ -73,7 +99,7 @@ export function drawingTools(chart, {choose, cancel}) {
     if (!activeStroke || !board.hasPointerCapture(event.pointerId)) return;
     activeStroke.push(point(event));
     strokes.push(activeStroke); activeStroke=null;
-    redraw();
+    syncBoard();
   };
   board.onlostpointercapture=()=>{activeStroke=null; redraw();};
 
@@ -86,12 +112,13 @@ export function drawingTools(chart, {choose, cancel}) {
     button.setAttribute('aria-keyshortcuts',key.toUpperCase());
     button.onclick=()=>run(button);
     actions.set(key,button);
-    strip.append(button);
+    group.append(button);
     return button;
   }
 
   function syncBoard() {
     board.hidden=strokes.length===0 && board.dataset.active!=='true';
+    id('undo-whiteboard').hidden=!strokes.length;
     redraw();
   }
   function off() {
@@ -120,10 +147,12 @@ export function drawingTools(chart, {choose, cancel}) {
     ['✛','Cruz','free'],['•','Punto','dot'],['➤','Flecha','arrow'],
     ['↔','Pan','off'],['⌫','Borrador de dibujos','erase']
   ];
+  section('Cursores');
   const cursor=add('✛','Cursores','c',button=>options(button,modes.map(([icon,label,mode])=>[icon,label,()=>{
     off();cancel();chart.setCursor({mode});syncCursor();button.focus();
   }])));
   cursor.setAttribute('aria-haspopup','true');
+  cursor.closest('.tool-group').classList.add('mouse-tools');
   function syncCursor() {
     const [glyph,label]=modes.find(mode=>mode[2]===chart.crosshair) ?? modes[0];
     cursor.textContent=chart.crosshair==='off' ? '' : glyph;
@@ -140,14 +169,14 @@ export function drawingTools(chart, {choose, cancel}) {
     magnet.setAttribute('aria-label',label);
     magnet.setAttribute('aria-pressed',String(mode!=='off'));
     id('magnet-mode').value=mode;
-    id('draw-magnet').setAttribute('aria-pressed',String(mode!=='off'));
-    id('draw-magnet').title=label;
   }
-  const magnet=add('','Imán apagado','m',()=>{
+  const magnet=id('draw-magnet');
+  magnet.setAttribute('aria-keyshortcuts','M');
+  actions.set('m',magnet);
+  magnet.onclick=()=>{
     const modes=['off','soft','strong'];
     setMagnet(modes[(modes.indexOf(chart.magnet)+1)%modes.length]);
-  });
-  magnet.classList.add('icon-magnet');
+  };
   setMagnet(chart.magnet);
   id('magnet-mode').onchange=event=>setMagnet(event.target.value);
   const families=[
@@ -160,7 +189,9 @@ export function drawingTools(chart, {choose, cancel}) {
     ['r','Zona',[['□','Zona','rect']]], ['a','Flecha',[['↗','Flecha','arrowline']]],
     ['f','Fibonacci',[['≋','Fibonacci','fib']]], ['n','Texto',[['Aa','Texto','label']]]
   ];
+  section('Líneas y figuras');
   for (const [key,label,tools] of families) {
+    if (key==='f') section('Análisis y anotaciones');
     const select=tool=>{off();choose(tool);};
     const button=add(tools[0][0],label,key,anchor=>{
       if (tools.length===1) select(tools[0][2]);
@@ -172,6 +203,11 @@ export function drawingTools(chart, {choose, cancel}) {
       button.setAttribute('aria-haspopup','true');
     }
   }
+  const ruler=document.createElement('button');
+  ruler.type='button';ruler.textContent='↕';ruler.title='Medir';ruler.setAttribute('aria-label','Medir');
+  ruler.onclick=()=>selectTool('measure');
+  group.append(ruler);
+  section('Pizarra');
   const pencil=add('✎','Pizarra libre','p',button=>{
     const activate=board.dataset.active!=='true';
     cancel();
@@ -180,14 +216,17 @@ export function drawingTools(chart, {choose, cancel}) {
     syncBoard();
   });
   pencil.setAttribute('aria-pressed','false');
-  add('↶','Deshacer trazo de pizarra','u',()=>{strokes.pop();syncBoard();});
+  const undo=id('undo-whiteboard');
+  undo.setAttribute('aria-keyshortcuts','U');
+  undo.onclick=()=>{strokes.pop();syncBoard();};
+  actions.set('u',undo);
 
   document.addEventListener('keydown',event=>{
     if (event.key==='Escape' && board.dataset.active==='true') off();
     if (event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
         event.target.closest('input,select,textarea,[contenteditable],dialog') || document.querySelector('dialog[open]')) return;
     const action=actions.get(event.key.toLowerCase());
-    if (action && !rail.closest('[hidden]')) { event.preventDefault(); action.click(); }
+    if (action && !action.closest('[hidden]') && !(action===cursor && matchMedia('(pointer: coarse)').matches)) { event.preventDefault(); action.click(); }
   });
   return {reset(){strokes.length=0;off();},off,redraw,syncCursor,choose:selectTool,setFavorites(ids,visible) {
     const list=id('favorite-tool-list');

@@ -57,12 +57,15 @@
           <div id="floating-widgets" class="floating-widgets"></div>
           <nav id="selected-drawing" class="selected-drawing" aria-label="Editar dibujo seleccionado" hidden>
             <button type="button" id="draw-context-grip" aria-label="Mover barra de edición" title="Arrastra para mover · Doble toque para fijar"><i class="grip-mark" aria-hidden="true"></i></button>
+            <div class="drawing-option-strip toolbar-scroll">
             <button type="button" id="draw-context-template" title="Plantillas" aria-label="Plantillas" aria-haspopup="true"><i class="template-mark" aria-hidden="true"></i></button>
             <button type="button" id="draw-context-color" title="Color y opacidad" aria-label="Color y opacidad" aria-haspopup="true"><i class="color-mark" aria-hidden="true"></i></button>
             <button type="button" id="draw-context-width" aria-label="Cambiar grosor" aria-haspopup="true">2 px</button>
             <button type="button" id="draw-context-dash" aria-label="Cambiar trazo" aria-haspopup="true"><i class="stroke-sample" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-lock" title="Bloquear dibujo" aria-label="Bloquear dibujo" aria-pressed="false"><i class="lock-mark" aria-hidden="true"></i></button>
             <button type="button" id="draw-context-delete" title="Eliminar dibujo" aria-label="Eliminar dibujo"><i class="delete-mark" aria-hidden="true"></i></button>
             <button type="button" id="draw-context-more" title="Acciones del dibujo" aria-label="Acciones del dibujo" aria-haspopup="dialog">⋯</button>
+            </div>
           </nav>
           <nav id="favorite-tools" class="favorite-tools" aria-label="Favoritos del gráfico" hidden>
             <button type="button" id="favorite-grip" aria-label="Mover favoritos">⠿</button>
@@ -77,10 +80,11 @@
         </div>
         <nav id="chart-actions" class="chart-actions" aria-label="Chart actions">
           <button type="button" id="open-drawing-library" aria-label="Drawings">✎ <span>Drawings</span></button>
-          <div id="drawing-quick-actions" class="drawing-quick-actions" hidden>
-            <button type="button" id="draw-magnet" class="icon-magnet" aria-label="Magnet"></button>
-            <button type="button" id="draw-visibility" aria-label="Hide or show drawing">◉</button>
-            <button type="button" id="draw-order-menu" popovertarget="draw-order" aria-label="Layer order">▱</button>
+          <div id="drawing-quick-actions" class="drawing-quick-actions">
+            <button type="button" id="undo-whiteboard" aria-label="Deshacer trazo de pizarra" title="Deshacer trazo de pizarra" hidden>↶</button>
+            <button type="button" id="draw-magnet" class="icon-magnet" aria-label="Imán"></button>
+            <button type="button" id="draw-visibility" popovertarget="chart-visibility" aria-haspopup="true" aria-label="Visibilidad del gráfico"><i class="eye-mark" aria-hidden="true"></i></button>
+            <button type="button" id="draw-order-menu" popovertarget="draw-order" aria-label="Orden de capas" hidden>▱</button>
           </div>
           <button type="button" id="focus-chart" aria-label="Ampliar área del gráfico" aria-pressed="false">⛶</button>
           <button type="button" id="restore-panes" hidden>All panels</button>
@@ -166,6 +170,10 @@
       </details>
 
   </div>
+  <div id="chart-visibility" class="drawing-popover stroke-options" popover="auto">
+    <button type="button" id="visibility-indicators" aria-pressed="false">Ocultar indicadores</button>
+    <button type="button" id="visibility-trades" aria-pressed="false">Ocultar posiciones y órdenes</button>
+  </div>
   <div id="draw-order" class="tool-options chart-menu" popover="auto">
     <button type="button" id="draw-front">Bring to front</button>
     <button type="button" id="draw-back">Send to back</button>
@@ -178,6 +186,7 @@
   </dialog>
   <dialog id="object-tree" class="drawing-sheet" aria-labelledby="object-tree-title">
     <header><h2 id="object-tree-title">Object tree</h2><form method="dialog"><button aria-label="Close object tree">×</button></form></header>
+    <p id="object-tree-symbol"></p>
     <div id="object-tree-list"></div>
   </dialog>
   <section id="drawing-colors" class="drawing-popover color-palette" popover="auto" aria-labelledby="drawing-colors-title">
