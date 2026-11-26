@@ -1,3 +1,5 @@
+import {readLayers} from './layers.mjs';
+
 export const eventKinds = new Set(['signal', 'entry', 'stop', 'target', 'exit', 'cancel']);
 
 export function visibleEventCount(indices, cursor) {
@@ -12,20 +14,24 @@ export function visibleEventCount(indices, cursor) {
 }
 
 export function readRecording(input) {
-  if (input?.version !== 1 || typeof input.symbol !== 'string' || !input.symbol.trim() ||
+  if (![1, 2].includes(input?.version) || typeof input.symbol !== 'string' || !input.symbol.trim() ||
       typeof input.timeframe !== 'string' || !input.timeframe.trim() ||
       !Number.isInteger(input.priceDigits) || input.priceDigits < 0 || input.priceDigits > 10 ||
-      !Array.isArray(input.candles) || !input.candles.length || !Array.isArray(input.events)) {
-    throw new Error('Se requiere una grabación v1 con símbolo, marco, precisión, velas y eventos.');
+      !Array.isArray(input.events) || (input.candles !== undefined && !Array.isArray(input.candles))) {
+    throw new Error('Se requiere una grabación v1 o v2 con símbolo, marco, precisión y eventos.');
   }
+  const candles = input.candles ?? [];
+  const times = candles.length ? candles.map(candle => candle?.time) : input.timeline;
+  if ((input.version === 1 && !candles.length) || !Array.isArray(times) || !times.length ||
+      (candles.length && input.timeline !== undefined)) throw new Error('Se requiere una línea de tiempo o velas.');
 
   const indices = new Map();
   let previous = -1;
-  for (const [index, candle] of input.candles.entries()) {
-    const {time, open, high, low, close} = candle ?? {};
+  for (const [index, time] of times.entries()) {
+    const {open, high, low, close} = candles[index] ?? {};
     if (!Number.isSafeInteger(time) || time <= previous || time > 8.64e15 ||
-        ![open, high, low, close].every(Number.isFinite) ||
-        low > Math.min(open, close) || high < Math.max(open, close)) {
+        (candles.length && (![open, high, low, close].every(Number.isFinite) ||
+          low > Math.min(open, close) || high < Math.max(open, close)))) {
       throw new Error(`Vela inválida en la fila ${index + 1}. Revisa la hora UTC, el orden y los precios OHLC.`);
     }
     indices.set(time, index);
@@ -45,6 +51,26 @@ export function readRecording(input) {
   }
 
   const eventBars = [...eventsByBar.keys()].sort((a, b) => a - b);
+  const readoutsByBar = new Map();
+  const readouts = input.indicatorReadouts ?? [];
+  if (!Array.isArray(readouts)) throw new Error('Los indicadores deben venir en una lista.');
+  for (const indicator of readouts) {
+    const {name, values} = indicator ?? {};
+    if (typeof name !== 'string' || !name.trim() || !Array.isArray(values)) {
+      throw new Error('Cada indicador debe tener nombre y valores por vela.');
+    }
+    let previousIndex = -1;
+    for (const point of values) {
+      const {time, value} = point ?? {};
+      const index = indices.get(time);
+      if (index === undefined || index <= previousIndex || !Number.isFinite(value)) {
+        throw new Error('Cada valor de indicador debe corresponder a una vela, en orden y sin duplicados.');
+      }
+      if (!readoutsByBar.has(index)) readoutsByBar.set(index, []);
+      readoutsByBar.get(index).push({name, value});
+      previousIndex = index;
+    }
+  }
   const levelsByBar = new Map();
   const levels = new Map();
   for (const index of eventBars) {
@@ -54,5 +80,6 @@ export function readRecording(input) {
     }
     levelsByBar.set(index, [...levels.values()]);
   }
-  return {...input, eventsByBar, eventBars, levelsByBar};
+  const {panels, layers} = readLayers(input.version === 2 ? input : {symbol: input.symbol}, indices);
+  return {...input, candles, times, panels, layers, eventsByBar, eventBars, levelsByBar, readoutsByBar};
 }

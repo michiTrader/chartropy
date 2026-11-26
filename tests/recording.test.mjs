@@ -21,3 +21,12 @@ test('una grabación rechaza velas duplicadas y eventos sin vela', () => {
   assert.throws(() => readRecording({...recording, candles: [first, first], events: []}), /Vela inválida/);
   assert.throws(() => readRecording({...recording, candles: [first]}), /corresponder a una vela/);
 });
+
+test('el resumen del indicador queda asociado a la vela exacta', () => {
+  const recording = exampleRecording();
+  assert.equal(recording.readoutsByBar.has(18), false);
+  const [point] = recording.readoutsByBar.get(19);
+  assert.equal(point.name, 'SMA 20');
+  const average = recording.candles.slice(0, 20).reduce((sum, candle) => sum + candle.close, 0) / 20;
+  assert.equal(point.value, average);
+});
