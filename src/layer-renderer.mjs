@@ -1,3 +1,4 @@
+import {footprintRows} from './footprint.mjs';
 import {drawCap,drawFigure} from './figure-renderer.mjs';
 
 const volumeFormat = new Intl.NumberFormat('es-CO', {maximumFractionDigits: 1});
@@ -169,42 +170,51 @@ export function drawLayer(ctx, layer, geometry) {
           if (item.hollow) ctx.stroke(); else ctx.fill();
           break;
         case 'footprint': {
-          const peak = item.levels.reduce((n, v) => Math.max(n, v.bid, v.ask), 1);
-          ctx.font = '500 11px system-ui'; ctx.textAlign = 'center';
-          if (cell >= 66 && item.levels.length && layer.numbers !== false) {
-            const highest = item.levels.reduce((n, l) => Math.max(n,l.price), -Infinity);
-            const heading = y(highest + item.tickSize / 2) - 8;
+          const {levels,step,poc,val,vah}=footprintRows(item,layer);
+          const mode=layer.footprintMode ?? 'bidask';
+          const amount=({bid,ask})=>mode==='delta' ? ask-bid : ask+bid;
+          const peak=levels.reduce((n,row)=>Math.max(n,mode==='bidask'?Math.max(row.bid,row.ask):Math.abs(amount(row))),1);
+          ctx.font='500 '+(layer.levelFont ?? 11)+'px system-ui';
+          ctx.textAlign='center';
+          if (cell>=66 && levels.length && layer.numbers!==false) {
+            const highest=levels.at(-1).price;
+            const heading=y(highest+step/2)-8;
             if (heading >= top + 5) {
               ctx.fillStyle = colors.muted;
-              ctx.fillText('Bid', cx - cell * .25, heading);
-              ctx.fillText('Ask', cx + cell * .25, heading);
+              if (mode==='bidask') {
+                ctx.fillText('Bid',cx-cell*.25,heading);
+                ctx.fillText('Ask',cx+cell*.25,heading);
+              } else ctx.fillText(mode==='delta'?'Delta':'Volume',cx,heading);
             }
           }
-          for (const {price, bid, ask} of item.levels) {
+          for (const row of levels) {
+            const {price,bid,ask}=row;
             const center = y(price);
             if (center < top || center > bottom) continue;
-            const height = Math.max(1, Math.abs(y(price + item.tickSize / 2) - y(price - item.tickSize / 2)));
+            const height = Math.max(1, Math.abs(y(price+step/2)-y(price-step/2)));
             const rowTop = center - height / 2;
-            for (const [side, volume, tint] of [[-1, bid, layer.bidColor || colors.down], [1, ask, layer.tint || colors.up]]) {
-              ctx.globalAlpha = opacity * (.09 + .56 * volume / peak);
+            const buy=layer.tint || colors.up, sell=layer.bidColor || colors.down;
+            const columns=mode==='bidask' ? [[-1,bid,sell],[1,ask,buy]] : [[0,amount(row),amount(row)<0?sell:buy]];
+            for (const [side,volume,tint] of columns) {
+              ctx.globalAlpha = opacity * (.09 + .62 * Math.abs(volume) / peak);
               ctx.fillStyle = tint;
-              ctx.fillRect(cx + (side < 0 ? -.47 : .025) * cell, rowTop, Math.max(.5, cell * .445), Math.max(1, height - 1));
-              if (cell >= 55 && height >= 12 && layer.numbers !== false) {
+              ctx.fillRect(cx+(side>0?.025:-.47)*cell,rowTop,Math.max(.5,cell*(side===0?.94:.445)), Math.max(1, height - 1));
+              if (cell>=(side===0?36:55) && height>=(layer.levelFont ?? 11)+1 && layer.numbers !== false) {
                 ctx.globalAlpha = opacity; ctx.fillStyle = colors.ink;
-                ctx.fillText(volumeFormat.format(volume), cx + side * cell * .25, center, cell * .42);
+                ctx.fillText(volumeFormat.format(volume), cx + side * cell * .25, center,cell*(side===0?.89:.42));
               }
             }
-            if (price === item.poc && layer.poc !== false) {
-              ctx.globalAlpha = opacity; ctx.strokeStyle = colors.signal; ctx.lineWidth = 1;
+            if (price === poc && layer.poc !== false) {
+              ctx.globalAlpha = opacity; ctx.strokeStyle = layer.pocColor || colors.signal; ctx.lineWidth = 1;
               ctx.strokeRect(cx - cell * .47, rowTop, cell * .94, height);
             }
           }
           ctx.globalAlpha = opacity;
-          for (const key of ['vah', 'val']) {
-            if (!Number.isFinite(item[key]) || layer.valueArea === false) continue;
-            ctx.strokeStyle = colors.muted;
-            ctx.beginPath(); ctx.moveTo(cx - cell * .46, y(item[key]));
-            ctx.lineTo(cx - cell * .36, y(item[key])); ctx.stroke();
+          for (const price of [vah,val]) {
+            if (!Number.isFinite(price) || layer.valueArea===false) continue;
+            ctx.strokeStyle=layer.valueAreaColor || colors.muted;
+            ctx.beginPath();ctx.moveTo(cx-cell*.46,y(price));
+            ctx.lineTo(cx-cell*.36,y(price));ctx.stroke();
           }
           break;
         }

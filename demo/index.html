@@ -31,29 +31,15 @@
       <label class="navigation">Ejemplo<select id="example"><option value="price">Precio y estrategia</option><option value="analysis">Patrimonio y análisis</option><option value="Heatmap">Liquidez L2 · Heatmap</option><option value="Footprint">Footprint · Bid × Ask</option><option value="stress">Carga combinada</option><option value="dense">Carga máxima</option></select></label>
     </div>
     <p id="error" class="error" role="alert" hidden></p>
-    <div class="toolbar">
-      <div class="modes" role="group" aria-label="Modo de reproducción">
-        <button type="button" data-mode="replay" aria-pressed="true">Replay</button>
-        <button type="button" data-mode="history" aria-pressed="false">Histórico</button>
-        <button type="button" data-mode="feed" aria-pressed="false">Vivo simulado</button>
-      </div>
-      <label class="navigation">Navegación
-        <select id="navigation"><option value="smooth">Suave</option><option value="bars">Por vela</option></select>
-      </label>
-      <label class="navigation">Vista
-        <select id="chart-style"><option value="candle">Velas</option><option value="bar">Barras OHLC</option><option value="line">Línea de cierres</option><option value="hidden">Ocultar serie base</option></select>
-      </label>
-    </div>
     <div class="workspace">
       <section class="plot" aria-label="Gráfico y controles">
         <div class="plot-bar">
-          <label class="study-picker">Indicadores <select id="catalog"><option value="">Catálogo TradeTropy</option></select></label>
+          <label class="study-picker" hidden>Study examples <select id="catalog"><option value="">Catálogo TradeTropy</option></select></label>
           <div role="group" aria-label="Vista del gráfico" class="zoom">
             <button type="button" id="zoom-out" aria-label="Alejar gráfico">−</button>
             <button type="button" id="zoom-in" aria-label="Ampliar gráfico">+</button>
             <button type="button" id="latest">Última vela</button>
-            <button type="button" id="open-drawing-library" class="primary-tool">Dibujos</button>
-            <button type="button" id="focus-chart" aria-label="Ampliar área del gráfico" aria-pressed="false">⛶</button>
+
             <label class="drawing-picker" hidden>Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal completa</option><option value="horizontal-segment">Segmento horizontal</option><option value="horizontal-ray">Rayo horizontal derecho</option><option value="horizontal-left">Rayo horizontal izquierdo</option><option value="ray">Rayo de tendencia</option><option value="extended">Línea extendida</option><option value="crossline">Línea cruzada</option><option value="info-line">Línea de información</option><option value="trend-angle">Ángulo de tendencia</option><option value="zigzag-path">ZigZag manual</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
             <label id="drawing-image-field" class="file-button" hidden>Elegir imagen<input id="drawing-image" type="file" accept="image/png,image/jpeg,image/webp"></label>
             <textarea id="drawing-text" aria-label="Texto del dibujo" rows="2" maxlength="240" hidden>Nota</textarea>
@@ -72,6 +58,7 @@
             <div id="summary-candle"></div>
             <div id="summary-indicators"></div>
           </details>
+          <button type="button" id="object-selection" class="object-selection" hidden></button>
           <div id="hover-tooltip" class="hover-tooltip" hidden></div>
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
@@ -82,7 +69,7 @@
             <button type="button" id="draw-context-width" aria-label="Cambiar grosor">2 px</button>
             <button type="button" id="draw-context-dash" aria-label="Cambiar trazo">━</button>
             <button type="button" id="draw-context-template" aria-label="Plantillas">◇</button>
-            <button type="button" id="draw-context-settings" aria-label="Configurar dibujo">Ajustar</button>
+            <button type="button" id="draw-context-settings" aria-label="Configurar dibujo">⋯</button>
             <button type="button" id="draw-context-delete" aria-label="Quitar dibujo">×</button>
           </nav>
           <nav id="favorite-tools" class="favorite-tools" aria-label="Favoritos del gráfico" hidden>
@@ -96,6 +83,17 @@
           </div>
           </div>
         </div>
+        <nav id="chart-actions" class="chart-actions" aria-label="Chart actions">
+          <button type="button" id="open-drawing-library" aria-label="Drawings">✎ <span>Drawings</span></button>
+          <div id="drawing-quick-actions" class="drawing-quick-actions" hidden>
+            <button type="button" id="draw-magnet" class="icon-magnet" aria-label="Magnet"></button>
+            <button type="button" id="draw-visibility" aria-label="Hide or show drawing">◉</button>
+            <button type="button" id="draw-order-menu" popovertarget="draw-order" aria-label="Layer order">▱</button>
+          </div>
+          <button type="button" id="focus-chart" aria-label="Ampliar área del gráfico" aria-pressed="false">⛶</button>
+          <button type="button" id="restore-panes" hidden>All panels</button>
+          <button type="button" id="chart-menu-open" popovertarget="chart-menu" aria-label="Chart menu">⋯</button>
+        </nav>
         <div class="drawing-actions">
           <p id="drawing-status" class="source" aria-live="polite" hidden></p>
           <button type="button" id="finish-edit" hidden>Terminar</button>
@@ -116,27 +114,6 @@
         <div class="foot">
           <span id="progress"></span><output id="timing">Dibujo p95 · —</output><output id="feed-status" hidden aria-live="polite"></output>
           <div class="chart-end-tools"><span aria-label="Zona horaria del gráfico">UTC</span>
-            <details id="chart-settings" class="margin-settings">
-              <summary>Configuración</summary>
-              <div class="settings-panel">
-                <button type="button" id="appearance">Apariencia y cursor</button>
-                <label>Barra de herramientas <select id="toolbar-placement"><option value="side">Acoplada</option><option value="above">Arriba</option><option value="floating">Flotante</option></select></label>
-                <label>Imán de dibujo <select id="magnet-mode"><option value="off">Apagado</option><option value="soft">Por cercanía</option><option value="strong">Apertura, máximo, mínimo o cierre</option></select></label>
-                <button type="button" id="reset-scales" title="Arrastra sobre cualquiera de los ejes para escalar">Restablecer escalas</button>
-                <label id="workspace-settings">Ancho del panel lateral <input id="workspace-width" type="range" min="22" max="45" value="27"></label>
-                <label>Margen derecho<select id="right-margin-mode"><option value="end">Solo al final</option><option value="always">Siempre</option></select></label>
-                <label>Marco superior<select id="superimpose"><option value="0">Oculto</option></select></label>
-                <label><input id="higher-only" type="checkbox"> Mostrar solo el marco superior</label>
-                <div class="margin-fields" aria-label="Márgenes en píxeles">
-                  <label>Izquierda<input type="number" min="0" max="160" value="0" data-margin="left"></label>
-                  <label>Derecha<input type="number" min="0" max="160" value="40" data-margin="right"></label>
-                  <label>Arriba<input type="number" min="0" max="160" value="0" data-margin="top"></label>
-                  <label>Abajo<input type="number" min="0" max="160" value="0" data-margin="bottom"></label>
-                </div>
-                <label><input id="show-summary" type="checkbox" checked> Resumen compacto</label>
-                <label><input id="show-tooltip" type="checkbox" checked> Etiqueta al señalar</label>
-              </div>
-            </details>
           </div>
         </div>
         <div id="below-widgets"></div>
@@ -155,6 +132,62 @@
       </aside>
     </div>
   </main>
+  <div id="chart-menu" class="tool-options chart-menu" popover="auto">
+    <button type="button" id="open-indicator-picker">Indicators</button>
+    <button type="button" id="open-object-tree">Object tree</button>
+    <button type="button" id="open-chart-appearance">Chart settings</button>
+    <details class="menu-section"><summary>Bar Replay</summary><div class="toolbar">
+      <div class="modes" role="group" aria-label="Modo de reproducción">
+        <button type="button" data-mode="replay" aria-pressed="true">Replay</button>
+        <button type="button" data-mode="history" aria-pressed="false">Histórico</button>
+        <button type="button" data-mode="feed" aria-pressed="false">Vivo simulado</button>
+      </div>
+    </div></details>
+    <details class="menu-section"><summary>Chart type &amp; navigation</summary><div class="toolbar">
+      <label class="navigation">Navigation <select id="navigation"><option value="smooth">Suave</option><option value="bars">Por vela</option></select></label>
+      <label class="navigation">Vista
+        <select id="chart-style"><option value="candle">Velas</option><option value="bar">Barras OHLC</option><option value="line">Línea de cierres</option><option value="hidden">Ocultar serie base</option></select>
+      </label>
+    </div></details>
+      <details id="chart-settings" class="menu-section">
+        <summary>Chart layout</summary>
+        <div class="settings-panel">
+          <label>Tools position <select id="toolbar-placement"><option value="side">Docked left</option><option value="above">Docked above</option><option value="floating">Floating</option></select></label>
+          <label>Tools orientation <select id="toolbar-orientation"><option value="vertical">Vertical</option><option value="horizontal">Horizontal</option></select></label>
+          <label><input id="drawing-toolbar-dock" type="checkbox"> Dock drawing options above chart</label>
+          <label>Imán de dibujo <select id="magnet-mode"><option value="off">Apagado</option><option value="soft">Por cercanía</option><option value="strong">Apertura, máximo, mínimo o cierre</option></select></label>
+          <button type="button" id="reset-scales" title="Arrastra sobre cualquiera de los ejes para escalar">Restablecer escalas</button>
+          <label id="workspace-settings">Ancho del panel lateral <input id="workspace-width" type="range" min="22" max="45" value="27"></label>
+          <label>Margen derecho<select id="right-margin-mode"><option value="end">Solo al final</option><option value="always">Siempre</option></select></label>
+          <label>Marco superior<select id="superimpose"><option value="0">Oculto</option></select></label>
+          <label><input id="higher-only" type="checkbox"> Mostrar solo el marco superior</label>
+          <label><input id="superimpose-wicks" type="checkbox"> Higher timeframe wicks</label>
+          <div class="margin-fields" aria-label="Márgenes en píxeles">
+            <label>Izquierda<input type="number" min="0" max="160" value="0" data-margin="left"></label>
+            <label>Derecha<input type="number" min="0" max="160" value="40" data-margin="right"></label>
+            <label>Arriba<input type="number" min="0" max="160" value="0" data-margin="top"></label>
+            <label>Abajo<input type="number" min="0" max="160" value="0" data-margin="bottom"></label>
+          </div>
+          <label><input id="show-summary" type="checkbox" checked> Resumen compacto</label>
+          <label><input id="show-tooltip" type="checkbox"> Etiqueta al señalar</label>
+        </div>
+      </details>
+
+  </div>
+  <div id="draw-order" class="tool-options chart-menu" popover="auto">
+    <button type="button" id="draw-front">Bring to front</button>
+    <button type="button" id="draw-back">Send to back</button>
+  </div>
+  <dialog id="indicator-picker" class="drawing-sheet" aria-labelledby="indicator-picker-title">
+    <header><h2 id="indicator-picker-title">Indicators</h2><form method="dialog"><button aria-label="Close indicators">×</button></form></header>
+    <input id="indicator-search" type="search" placeholder="Search indicators" aria-label="Search indicators">
+    <div id="add-indicator-list"></div>
+    <details class="example-picker"><summary>TradeTropy example recordings</summary><div id="study-examples"></div></details>
+  </dialog>
+  <dialog id="object-tree" class="drawing-sheet" aria-labelledby="object-tree-title">
+    <header><h2 id="object-tree-title">Object tree</h2><form method="dialog"><button aria-label="Close object tree">×</button></form></header>
+    <div id="object-tree-list"></div>
+  </dialog>
   <div id="drawing-templates" class="tool-options" popover="auto">
     <button type="button" id="save-drawing-template">Guardar como plantilla de esta herramienta</button>
     <button type="button" id="apply-drawing-template">Aplicar plantilla guardada</button>
@@ -196,7 +229,11 @@
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form method="dialog"><header><h2 id="editor-title"></h2><button aria-label="Cerrar configuración" value="close">×</button></header></form>
+    <nav id="indicator-editor-tabs" class="drawing-tabs" aria-label="Indicator settings" hidden>
+      <button type="button" data-indicator-tab="inputs">Inputs</button><button type="button" data-indicator-tab="style">Style</button><button type="button" data-indicator-tab="visibility">Visibility</button>
+    </nav>
     <div id="editor-fields"></div>
+    <form method="dialog" class="editor-footer"><button>Done</button></form>
   </dialog>
 </body>
 </html>

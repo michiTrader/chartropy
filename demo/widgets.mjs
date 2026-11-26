@@ -62,7 +62,7 @@ function floatingWindow(layer, content, bounds) {
   return {frame, observer};
 }
 
-export function chartWidgets(containers, recording, onAction) {
+export function chartWidgets(containers,recording,onAction,isVisible=()=>true) {
   const controls = [];
   containers.floating.resizeObservers?.forEach(observer=>observer.disconnect());
   containers.floating.resizeObservers=[];
@@ -83,7 +83,7 @@ export function chartWidgets(containers, recording, onAction) {
     }
     controls.push(cursor => {
       const current = widgetAt(layer, cursor);
-      frame.hidden = !current;
+      frame.hidden=!current || !isVisible(layer.id);
       if (current === previous) return;
       previous = current;
       if (!current) return;

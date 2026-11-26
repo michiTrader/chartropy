@@ -1,60 +1,60 @@
 const families = [
   ['Líneas', [
-    ['segment','Tendencia','╱',2],['ray','Semirrecta','↗',2],['info-line','Línea de información','Δ',2],
-    ['extended','Línea extendida','↔',2],['trend-angle','Ángulo de tendencia','∠',2],
-    ['horizontal','Horizontal completa','─',1],['horizontal-ray','Rayo horizontal derecho','⊢',1],
-    ['horizontal-left','Rayo horizontal izquierdo','⊣',1],['horizontal-segment','Segmento horizontal','⎯',2],
-    ['vertical','Vertical','│',1],['crossline','Cruce de líneas','┼',1],['parallel','Canal paralelo','⫽',3],
-    ['flat-channel','Canal con un lado plano','⌑',3],['disjoint','Canal disjunto','〽',4],
-    ['regression','Canal de regresión','∥',2],['pitchfork','Tridente de Andrews','♆',3],
-    ['modified-fork','Tridente de Schiff modificado','⋔',3]
+    ['segment','Trend Line','╱',2,'Tendencia'],['ray','Ray','↗',2,'Semirrecta'],['info-line','Info Line','Δ',2,'Línea de información'],
+    ['extended','Extended Line','↔',2,'Línea extendida'],['trend-angle','Trend Angle','∠',2,'Ángulo de tendencia'],
+    ['horizontal','Horizontal Line','─',1,'Horizontal completa'],['horizontal-ray','Horizontal Ray','⊢',1,'Rayo horizontal derecho'],
+    ['horizontal-left','Left Ray','⊣',1,'Rayo horizontal izquierdo'],['horizontal-segment','Horizontal Segment','⎯',2,'Segmento horizontal'],
+    ['vertical','Vertical Line','│',1,'Vertical'],['crossline','Cross Line','┼',1,'Cruce de líneas'],['parallel','Parallel Channel','⫽',3,'Canal paralelo'],
+    ['flat-channel','Flat Channel','⌑',3,'Canal con un lado plano'],['disjoint','Disjoint Channel','〽',4,'Canal disjunto'],
+    ['regression','Regression Channel','∥',2,'Canal de regresión'],['pitchfork','Andrews Pitchfork','♆',3,'Tridente de Andrews'],
+    ['modified-fork','Modified Schiff','⋔',3,'Tridente de Schiff modificado']
   ]],
   ['Medición', [
-    ['long','Posición larga','↥',3],['short','Posición corta','↧',3],
-    ['measure','Rango de fecha y precio','↕',2],['price-range','Rango de precios','↨',2],
-    ['date-range','Rango de fechas','↔',2],['avwap','VWAP anclado','∿',1],
-    ['volume-fixed','Perfil de volumen de rango fijo','▥',2],['volume-anchor','Perfil de volumen anclado','▤',1],
-    ['bar-pattern','Proyección de un patrón de barras','▥',3],['price-projection','Proyección de precio','⤴',3],
-    ['sector','Sector de medición','◔',3]
+    ['long','Long Position','↥',3,'Posición larga'],['short','Short Position','↧',3,'Posición corta'],
+    ['measure','Date & Price Range','↕',2,'Rango de fecha y precio'],['price-range','Price Range','↨',2,'Rango de precios'],
+    ['date-range','Date Range','↔',2,'Rango de fechas'],['avwap','Anchored VWAP','∿',1,'VWAP anclado'],
+    ['volume-fixed','Fixed Volume Profile','▥',2,'Perfil de volumen de rango fijo'],['volume-anchor','Anchored Volume Profile','▤',1,'Perfil de volumen anclado'],
+    ['bar-pattern','Bars Pattern','▥',3,'Proyección de un patrón de barras'],['price-projection','Price Projection','⤴',3,'Proyección de precio'],
+    ['sector','Sector','◔',3,'Sector de medición']
   ]],
   ['Formas', [
-    ['rect','Rectángulo','□',2],['rotated','Rectángulo rotado','◇',3],
-    ['zigzag-path','Ruta / ZigZag manual','⌁',0],['polygon','Polilínea cerrada','⬠',0],
-    ['circle','Círculo','◯',2],['ellipse','Elipse','⬭',2],['triangle','Triángulo','△',3],
-    ['arc','Arco','⌒',3],['curve','Curva','∽',3],['double-curve','Doble curva','∿',4],
-    ['arrowline','Flecha','➚',2],['marker-up','Marca alcista','↑',1],['marker-down','Marca bajista','↓',1],
-    ['brush','Pincel anclado','✎',0],['highlighter','Resaltador anclado','▰',0],
-    ['whiteboard','Pizarra libre','✐',0]
+    ['rect','Rectangle','□',2,'Rectángulo'],['rotated','Rotated Rectangle','◇',3,'Rectángulo rotado'],
+    ['zigzag-path','ZigZag Path','⌁',0,'Ruta / ZigZag manual'],['polygon','Polygon','⬠',0,'Polilínea cerrada'],
+    ['circle','Circle','◯',2,'Círculo'],['ellipse','Ellipse','⬭',2,'Elipse'],['triangle','Triangle','△',3,'Triángulo'],
+    ['arc','Arc','⌒',3,'Arco'],['curve','Curve','∽',3,'Curva'],['double-curve','Double Curve','∿',4,'Doble curva'],
+    ['arrowline','Arrow','➚',2,'Flecha'],['marker-up','Up Marker','↑',1,'Marca alcista'],['marker-down','Down Marker','↓',1,'Marca bajista'],
+    ['brush','Brush','✎',0,'Pincel anclado'],['highlighter','Highlighter','▰',0,'Resaltador anclado'],
+    ['whiteboard','Whiteboard','✐',0,'Pizarra libre']
   ]],
   ['Fibonacci y Gann', [
-    ['fib','Retroceso de Fibonacci','≋',2],['fib-extension','Extensión de Fibonacci','≣',3],
-    ['fib-channel','Canal de Fibonacci','⫻',3],['fib-time','Zona temporal de Fibonacci','⋮',2],
-    ['fib-fan','Abanico de Fibonacci','⋰',2],['fib-circle','Círculos de Fibonacci','◎',2],
-    ['gann-fan','Abanico de Gann','⫸',2],['gann-grid','Cuadrícula de Gann','▦',2],
-    ['fib-spiral','Espiral de Fibonacci','◎',2],['fib-wedge','Cuña de Fibonacci','◔',3],
-    ['fib-arcs','Arcos de Fibonacci','⏜',2],['fib-trend-time','Zona temporal de Fibonacci basada en tendencia','ǁ',3]
+    ['fib','Fib Retracement','≋',2,'Retroceso de Fibonacci'],['fib-extension','Fib Extension','≣',3,'Extensión de Fibonacci'],
+    ['fib-channel','Fib Channel','⫻',3,'Canal de Fibonacci'],['fib-time','Fib Time Zone','⋮',2,'Zona temporal de Fibonacci'],
+    ['fib-fan','Fib Fan','⋰',2,'Abanico de Fibonacci'],['fib-circle','Fib Circles','◎',2,'Círculos de Fibonacci'],
+    ['gann-fan','Gann Fan','⫸',2,'Abanico de Gann'],['gann-grid','Gann Grid','▦',2,'Cuadrícula de Gann'],
+    ['fib-spiral','Fib Spiral','◎',2,'Espiral de Fibonacci'],['fib-wedge','Fib Wedge','◔',3,'Cuña de Fibonacci'],
+    ['fib-arcs','Fib Arcs','⏜',2,'Arcos de Fibonacci'],['fib-trend-time','Trend-Based Fib Time','ǁ',3,'Zona temporal de Fibonacci basada en tendencia']
   ]],
   ['Patrones', [
-    ['xabcd','Patrón XABCD','⋈',5],['cypher','Patrón Cypher','⋉',5],['abcd','Patrón ABCD','◇',4],
-    ['head-shoulders','Cabeza y hombros','♆',5],['triangle-pattern','Patrón de triángulo','▷',5],
-    ['three-drives','Tres impulsos','⩓',6],['elliott-impulse','Impulso de Elliott','⑤',6],
-    ['elliott-corrective','Corrección de Elliott','Ⓒ',4],['elliott-triangle','Triángulo de Elliott','Ⓔ',6],
-    ['elliott-double','Combinación doble de Elliott','Ⓨ',4],['elliott-triple','Combinación triple de Elliott','Ⓩ',6],
-    ['cyclic','Líneas cíclicas','ǁ',2],['time-cycles','Ciclos de tiempo','∩',2],['sine','Línea del seno','∿',2]
+    ['xabcd','XABCD Pattern','⋈',5,'Patrón XABCD'],['cypher','Cypher Pattern','⋉',5,'Patrón Cypher'],['abcd','ABCD Pattern','◇',4,'Patrón ABCD'],
+    ['head-shoulders','Head & Shoulders','♆',5,'Cabeza y hombros'],['triangle-pattern','Triangle Pattern','▷',5,'Patrón de triángulo'],
+    ['three-drives','Three Drives','⩓',6,'Tres impulsos'],['elliott-impulse','Elliott Impulse','⑤',6,'Impulso de Elliott'],
+    ['elliott-corrective','Elliott Correction','Ⓒ',4,'Corrección de Elliott'],['elliott-triangle','Elliott Triangle','Ⓔ',6,'Triángulo de Elliott'],
+    ['elliott-double','Elliott Double','Ⓨ',4,'Combinación doble de Elliott'],['elliott-triple','Elliott Triple','Ⓩ',6,'Combinación triple de Elliott'],
+    ['cyclic','Cyclic Lines','ǁ',2,'Líneas cíclicas'],['time-cycles','Time Cycles','∩',2,'Ciclos de tiempo'],['sine','Sine Wave','∿',2,'Línea del seno']
   ]],
   ['Anotación', [
-    ['label','Texto','Aa',1],['note','Nota','▤',1],['price-note','Nota de precio','＄',1],
-    ['pin','Marcador','◉',1],['flag','Bandera','⚑',1],['annotation-table','Tabla de texto','▦',1],
-    ['callout','Leyenda','▱',1],['comment','Comentario','▢',1],['price-label','Etiqueta de precio','◁',1],['signal','Señal','✧',1],
-    ['image','Imagen local','▧',2]
+    ['label','Text','Aa',1,'Texto'],['note','Note','▤',1,'Nota'],['price-note','Price Note','＄',1,'Nota de precio'],
+    ['pin','Pin','◉',1,'Marcador'],['flag','Flag','⚑',1,'Bandera'],['annotation-table','Text Table','▦',1,'Tabla de texto'],
+    ['callout','Callout','▱',1,'Leyenda'],['comment','Comment','▢',1,'Comentario'],['price-label','Price Label','◁',1,'Etiqueta de precio'],['signal','Signal','✧',1,'Señal'],
+    ['image','Image','▧',2,'Imagen local']
   ]],
   ['Visuales', [
-    ['emoji','Emoji','☺',1],['icon','Icono','★',1],['sticker','Sticker de texto','✦',1]
+    ['emoji','Emoji','☺',1,'Emoji'],['icon','Icon','★',1,'Icono'],['sticker','Sticker','✦',1,'Sticker de texto']
   ]]
 ];
 
 export const drawingCatalog = families.flatMap(([category, entries]) =>
-  entries.map(([id,name,icon,points])=>({id,name,icon,points,category})));
+  entries.map(([id,name,icon,points,alias])=>({id,name,icon,points,alias,category})));
 export const drawingById = new Map(drawingCatalog.map(tool=>[tool.id, tool]));
 export const defaultFavorites = ['segment','info-line','ray','vertical','long','short','volume-fixed','circle','zigzag-path','brush','rect'];
 

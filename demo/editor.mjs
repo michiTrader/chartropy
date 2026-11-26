@@ -1,3 +1,32 @@
+import {timeframeSpec} from '../src/drawings.mjs';
+
+function timeframeFields(container,original,update) {
+  const rules=structuredClone(original ?? {});
+  for (const [unit,name,limit] of [['T','Ticks',1],['S','Seconds',59],['M','Minutes',59],['H','Hours',24],
+    ['D','Days',366],['W','Weeks',52],['MN','Months',12],['R','Ranges',1]]) {
+    const rule=rules[unit] ?? {enabled:true,min:1,max:limit};
+    const row=document.createElement('div');row.className='indicator-visibility-row';
+    const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=rule.enabled;
+    const label=document.createElement('label');label.append(enabled,name);row.append(label);
+    const range=['min','max'].map(edge=>{
+      const input=Object.assign(document.createElement('input'),{type:'number',min:1,max:limit,step:1,value:rule[edge],required:true});
+      input.setAttribute('aria-label',name+' '+edge);
+      return input;
+    });
+    function save() {
+      const [min,max]=range.map(input=>input.valueAsNumber);
+      range[1].setCustomValidity(max<min?'Maximum must be at least the minimum.':'');
+      if (!range.every(input=>input.checkValidity())) return;
+      rules[unit]={enabled:enabled.checked,min,max};
+      update(structuredClone(rules));
+    }
+    enabled.onchange=save;
+    for (const input of range) input.onchange=save;
+    if (limit>1) row.append(...range);
+    container.append(row);
+  }
+}
+
 const byId = id => document.getElementById(id);
 export const palettes = {
   Grafito: {bg:'#121419', paper:'#1b1e25', ink:'#e6e8ee', muted:'#a6adba', line:'#343945', up:'#b2c4db', down:'#8b778e', signal:'#dda867', selection:'#2d323e', accent:'#bbcae2', tint:'#313744'},
@@ -5,9 +34,12 @@ export const palettes = {
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
-export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, openDrawing, drawingSurface, setDrawingSurface, pivotPlacementChanged, syncCursor}) {
+export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, onStudyChange, openDrawing, drawingSurface, setDrawingSurface, pivotPlacementChanged, syncCursor}) {
   const dialog = byId('editor'), fields = byId('editor-fields');
-  let palette = 'Grafito';
+  let palette='Grafito';
+  let activeId,activeTab='inputs';
+  const tabs=byId('indicator-editor-tabs');
+  for (const button of tabs.querySelectorAll('button')) button.onclick=()=>open(activeId,button.dataset.indicatorTab);
   function applyPalette(name) {
     palette = name;
     for (const [key, value] of Object.entries(palettes[name])) document.documentElement.style.setProperty('--' + key, value);
@@ -35,11 +67,15 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     });
     row(label, input);
   }
-  function open(id = 'candles') {
+  function open(id='candles',tab=id===activeId && dialog.open ? activeTab : 'inputs') {
+    activeId=id;
+    activeTab=tab;
     fields.replaceChildren();
     const rec = recording();
     const layer = rec.layers.find(l => l.id === id);
     if (layer?.manualTool) {openDrawing(id);return;}
+    tabs.hidden=!layer;
+    for (const button of tabs.querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.dataset.indicatorTab===tab));
     byId('editor-title').textContent = layer ? layer.groupName ?? layer.name : 'Apariencia del gráfico';
     if (!layer) {
       select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
@@ -68,67 +104,112 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       field('Ancho de las velas','range',chart.bodyWidth,value=>{chart.bodyWidth=value;chart.schedule();},{min:.15,max:.95,step:.05});
     } else {
       const style = {...layer, ...chart.layerStyles.get(id)};
-      const update = patch => chart.setLayerStyle(id, patch);
-      if (layer.study && !(layer.study==='RSI' && canCompute())) {
-        field('Período', 'number', layer.period, value => replaceStudy(id, value, layer.sumPeriod ?? 25), {min:1,max:500,required:true});
-        if (layer.study === 'MassIndex') field('Ventana de suma','number',layer.sumPeriod ?? 25, value => replaceStudy(id, recording().layers.find(l=>l.id===id).period,value),{min:1,max:500,required:true});
-      } else if (canCompute() && Object.keys(rec.inputs || {}).length) {
-        const inputs = Object.fromEntries(Object.entries(rec.inputs).map(([k,f])=>[k,f.value]));
-        for (const [key,f] of Object.entries(rec.inputs)) {
-          if (f.type === 'select') select(key, f.options.map(v=>[v,String(v)]),inputs[key],v=>{inputs[key]=typeof f.value==='number'?Number(v):v;});
-          else field(key,f.type,inputs[key],v=>{inputs[key]=v;},f.type==='number'?{min:f.min,max:f.max,step:f.step,required:true}:{});
+      const update=patch=>{chart.setLayerStyle(id,patch);onStudyChange?.();};
+      const group=layer.group ?? layer.id;
+      const members=rec.layers.filter(member=>(member.group ?? member.id)===group);
+      const updateGroup=patch=>{
+        for (const member of members) chart.setLayerStyle(member.id,patch);
+        onStudyChange?.();
+      };
+      if (tab==='visibility') {
+        field('Visible', 'checkbox',members.some(member=>!chart.hiddenLayers.has(member.id)),visible=>{
+          for (const member of members) chart.setLayerVisible(member.id,visible);
+          onStudyChange?.();
+        });
+        timeframeFields(fields,style.visibility,visibility=>updateGroup({visibility}));
+        if (timeframeSpec(rec.timeframe)) {
+          const hint=document.createElement('small');hint.textContent='Chart timeframe · '+rec.timeframe;
+          fields.prepend(hint);
         }
-        const button = document.createElement('button'), message=document.createElement('output');
-        button.textContent='Recalcular con TradeTropy';
-        button.onclick=async () => {
-          if ([...fields.querySelectorAll('input')].some(input=>!input.reportValidity())) return;
-          button.disabled=true;
-          try { await compute(inputs); if (dialog.open) open(id); }
-          catch(err) { message.textContent=err.message; }
-          finally {button.disabled=false;}
-        };
-        fields.append(button,message);
-      } else if (rec.parameterPreset) {
-        const p = rec.parameterPreset;
-        select(p.key, [p.default,p.other].map(v=>[v,String(v)]),presetValue() ?? p.default, value => {changePreset(Number(value));open(id);});
       }
-      field(layer.kind === 'footprint' ? 'Ask · compras' : 'Color', 'color', style.tint || style.color || (layer.kind === 'footprint' ? chart.colors.up : chart.colors.signal), value => update({tint:value}));
-      field('Opacidad', 'range',style.opacity,value=>update({opacity:value}),{min:0,max:1,step:.05});
-      if (layer.kind==='scatter') field('Tamaño del marcador (px)','number',style.pointSize ?? 6,value=>update({pointSize:value}),{min:2,max:20,step:1,required:true});
-      if(layer.pivot) {
-        const group=layer.group ?? layer.id;
-        select('Ubicación del pivote',[['confirmation','Vela de confirmación'],['origin','Vela del extremo · visual']],
-          chart.pivotPlacements.get(group) ?? 'confirmation',value=>{
-            chart.pivotPlacements.set(group,value); chart.schedule(); pivotPlacementChanged(); open(id);
-          });
-        if (chart.pivotPlacements.get(group)==='origin') {
-          const note=document.createElement('p');
-          note.className='pivot-warning';
-          note.textContent='El marcador se dibuja en una vela pasada después de la confirmación. En histórico, su posición puede dar la impresión de que la señal estaba disponible antes.';
+      if (tab==='inputs') {
+        if (layer.study) {
+          const revise=patch=>replaceStudy(id,patch);
+          field('Length','number',layer.period,value=>revise({period:value}),{min:1,max:500,required:true});
+          if (layer.study==='MassIndex') field('Sum length','number',layer.sumPeriod ?? 25,value=>revise({sumPeriod:value}),{min:1,max:500,required:true});
+          else select('Source',[['close','Close'],['open','Open'],['high','High'],['low','Low'],['hl2','HL2'],
+            ['hlc3','HLC3'],['ohlc4','OHLC4']],layer.source ?? 'close',source=>revise({source}));
+          field('Offset','number',layer.offset ?? 0,value=>revise({offset:value}),{min:-100,max:100,step:1,required:true});
+        } else if (canCompute() && Object.keys(rec.inputs || {}).length) {
+          const inputs = Object.fromEntries(Object.entries(rec.inputs).map(([k,f])=>[k,f.value]));
+          for (const [key,f] of Object.entries(rec.inputs)) {
+            if (f.type === 'select') select(key, f.options.map(v=>[v,String(v)]),inputs[key],v=>{inputs[key]=typeof f.value==='number'?Number(v):v;});
+            else field(key,f.type,inputs[key],v=>{inputs[key]=v;},f.type==='number'?{min:f.min,max:f.max,step:f.step,required:true}:{});
+          }
+          const button = document.createElement('button'), message=document.createElement('output');
+          button.textContent='Recalcular con TradeTropy';
+          button.onclick=async () => {
+            if ([...fields.querySelectorAll('input')].some(input=>!input.reportValidity())) return;
+            button.disabled=true;
+            try { await compute(inputs); if (dialog.open) open(id); }
+            catch(err) { message.textContent=err.message; }
+            finally {button.disabled=false;}
+          };
+          fields.append(button,message);
+        } else if (rec.parameterPreset) {
+          const p = rec.parameterPreset;
+          select(p.key, [p.default,p.other].map(v=>[v,String(v)]),presetValue() ?? p.default, value => {changePreset(Number(value));open(id);});
+        }
+        if (layer.kind==='footprint') {
+          field('Ticks per level','number',style.levelTicks ?? 1,value=>update({levelTicks:value}),{min:1,max:100,step:1,required:true});
+          field('Minimum row volume','number',style.minVolume ?? 0,value=>update({minVolume:value}),{min:0,step:'any',required:true});
+          field('Value area (%)','number',style.valueAreaPercent ?? 70,value=>update({valueAreaPercent:value}),{min:1,max:100,step:1,required:true});
+        }
+        if (!fields.children.length) {
+          const note=document.createElement('p');note.className='source';
+          note.textContent='This recording provides the indicator’s calculated values.';
           fields.append(note);
         }
       }
-      if (layer.group) for (const member of rec.layers.filter(other=>other.group===layer.group && other.id!==id)) {
-        const sub={...member,...chart.layerStyles.get(member.id)};
-        const patch=value=>chart.setLayerStyle(member.id,value);
-        field('Mostrar '+member.name,'checkbox',!chart.hiddenLayers.has(member.id),on=>chart.setLayerVisible(member.id,on));
-        if (Number.isFinite(member.referenceValue)) {
-          const limits=layer.group==='RSI'?{min:0,max:100}:{};
-          field('Nivel '+member.name,'number',sub.referenceValue,value=>patch({referenceValue:value}),
-            {...limits,step:'any',required:true});
-          select('Trazo '+member.name,[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],sub.dash ?? 'dashed',value=>patch({dash:value}));
+      if (tab==='style') {
+        select('Precision',[['auto','Default'],...Array.from({length:9},(_,i)=>[i,i+' decimals'])],
+          style.precision ?? 'auto',value=>updateGroup({precision:value==='auto'?null:Number(value)}));
+        field('Labels on price scale','checkbox',style.scaleLabel===true,value=>updateGroup({scaleLabel:value}));
+        field('Values in status line','checkbox',style.statusLine!==false,value=>updateGroup({statusLine:value}));
+        if (layer.study) field('Inputs in status line','checkbox',style.labelInputs===true,value=>updateGroup({labelInputs:value}));
+        field(layer.kind === 'footprint' ? 'Ask color' : 'Color', 'color', style.tint || style.color || (layer.kind === 'footprint' ? chart.colors.up : chart.colors.signal), value => update({tint:value}));
+        field('Opacidad', 'range',style.opacity,value=>update({opacity:value}),{min:0,max:1,step:.05});
+        if (layer.kind==='scatter') field('Tamaño del marcador (px)','number',style.pointSize ?? 6,value=>update({pointSize:value}),{min:2,max:20,step:1,required:true});
+        if(layer.pivot) {
+          const group=layer.group ?? layer.id;
+          select('Ubicación del pivote',[['confirmation','Vela de confirmación'],['origin','Vela del extremo · visual']],
+            chart.pivotPlacements.get(group) ?? 'confirmation',value=>{
+              chart.pivotPlacements.set(group,value); chart.schedule(); pivotPlacementChanged(); open(id);
+            });
+          if (chart.pivotPlacements.get(group)==='origin') {
+            const note=document.createElement('p');
+            note.className='pivot-warning';
+            note.textContent='El marcador se dibuja en una vela pasada después de la confirmación. En histórico, su posición puede dar la impresión de que la señal estaba disponible antes.';
+            fields.append(note);
+          }
         }
-        if (member.kind==='scatter') field('Tamaño · '+member.name,'number',sub.pointSize ?? 6,value=>patch({pointSize:value}),{min:2,max:20,step:1,required:true});
-        field('Color · '+member.name,'color',sub.tint || sub.color || chart.colors.signal,value=>patch({tint:value}));
-      }
-      if (['line','step','segment','arrowline','vertical'].includes(layer.kind)) {
-        field('Grosor (px)','number',style.width ?? 1.4,value=>update({width:value}),{min:.5,max:8,step:.1,required:true});
-        select('Trazo',[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],style.dash ?? 'solid',value=>update({dash:value}));
-      }
-      if (layer.kind === 'footprint') {
-        field('Bid · ventas','color',style.bidColor || chart.colors.down,value=>update({bidColor:value}));
-        for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['numbers','Volumen por nivel']])
-          field(label,'checkbox',style[key] !== false,value=>update({[key]:value}));
+        if (layer.group) for (const member of rec.layers.filter(other=>other.group===layer.group && other.id!==id)) {
+          const sub={...member,...chart.layerStyles.get(member.id)};
+          const patch=value=>chart.setLayerStyle(member.id,value);
+          field('Mostrar '+member.name,'checkbox',!chart.hiddenLayers.has(member.id),on=>chart.setLayerVisible(member.id,on));
+          if (Number.isFinite(member.referenceValue)) {
+            const limits=layer.group==='RSI'?{min:0,max:100}:{};
+            field('Nivel '+member.name,'number',sub.referenceValue,value=>patch({referenceValue:value}),
+              {...limits,step:'any',required:true});
+            select('Trazo '+member.name,[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],sub.dash ?? 'dashed',value=>patch({dash:value}));
+          }
+          if (member.kind==='scatter') field('Tamaño · '+member.name,'number',sub.pointSize ?? 6,value=>patch({pointSize:value}),{min:2,max:20,step:1,required:true});
+          field('Color · '+member.name,'color',sub.tint || sub.color || chart.colors.signal,value=>patch({tint:value}));
+        }
+        if (['line','step','segment','arrowline','vertical'].includes(layer.kind)) {
+          field('Grosor (px)','number',style.width ?? 1.4,value=>update({width:value}),{min:.5,max:8,step:.1,required:true});
+          select('Trazo',[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],style.dash ?? 'solid',value=>update({dash:value}));
+        }
+        if (layer.kind === 'footprint') {
+          select('Display',[['bidask','Bid × Ask'],['delta','Delta'],['volume','Total volume']],
+            style.footprintMode ?? 'bidask',value=>update({footprintMode:value}));
+          field('Bid color','color',style.bidColor || chart.colors.down,value=>update({bidColor:value}));
+          field('POC color','color',style.pocColor || chart.colors.signal,value=>update({pocColor:value}));
+          field('Value area color','color',style.valueAreaColor || chart.colors.muted,value=>update({valueAreaColor:value}));
+          field('Level text size','number',style.levelFont ?? 11,value=>update({levelFont:value}),{min:8,max:16,step:1,required:true});
+          for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['numbers','Volumen por nivel']])
+            field(label,'checkbox',style[key] !== false,value=>update({[key]:value}));
+        }
       }
     }
     if (!dialog.open) dialog.showModal();

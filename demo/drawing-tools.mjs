@@ -11,12 +11,14 @@ export function drawingTools(chart, {choose, cancel}) {
   const menu=id('tool-options');
   const handle=document.createElement('button');
   handle.type='button';handle.className='tool-grip';handle.textContent='⠿';
-  handle.title='Arrastrar barra · Flechas para mover';
+  handle.title='Drag to move · Double-tap to dock';
   handle.setAttribute('aria-label','Mover barra de herramientas');
   rail.append(handle,strip);
   const placement=id('toolbar-placement');
   const place=positionToolbar(rail,rail.parentElement,handle,value=>{placement.value=value;});
   placement.onchange=()=>place(placement.value);
+  id('toolbar-orientation').onchange=event=>{rail.dataset.orientation=event.target.value;favorites.dataset.orientation=event.target.value;};
+  rail.dataset.orientation='vertical';
   const board = id('whiteboard');
   const favorites=id('favorite-tools');
   const favoriteGrip=id('favorite-grip');
@@ -116,7 +118,7 @@ export function drawingTools(chart, {choose, cancel}) {
   }
   const modes=[
     ['✛','Cruz','free'],['•','Punto','dot'],['➤','Flecha','arrow'],
-    ['✋','Mano · desplazar gráfico','off'],['⌫','Borrador de dibujos','erase']
+    ['↔','Pan','off'],['⌫','Borrador de dibujos','erase']
   ];
   const cursor=add('✛','Cursores','c',button=>options(button,modes.map(([icon,label,mode])=>[icon,label,()=>{
     off();cancel();chart.setCursor({mode});syncCursor();button.focus();
@@ -124,7 +126,8 @@ export function drawingTools(chart, {choose, cancel}) {
   cursor.setAttribute('aria-haspopup','true');
   function syncCursor() {
     const [glyph,label]=modes.find(mode=>mode[2]===chart.crosshair) ?? modes[0];
-    cursor.textContent=glyph;
+    cursor.textContent=chart.crosshair==='off' ? '' : glyph;
+    cursor.classList.toggle('icon-pan',chart.crosshair==='off');
     cursor.title=cursor.dataset.hint='Cursor · '+label+' (C)';
     cursor.setAttribute('aria-label','Cursor · '+label);
   }
@@ -137,11 +140,14 @@ export function drawingTools(chart, {choose, cancel}) {
     magnet.setAttribute('aria-label',label);
     magnet.setAttribute('aria-pressed',String(mode!=='off'));
     id('magnet-mode').value=mode;
+    id('draw-magnet').setAttribute('aria-pressed',String(mode!=='off'));
+    id('draw-magnet').title=label;
   }
-  const magnet=add('∩','Imán apagado','m',()=>{
+  const magnet=add('','Imán apagado','m',()=>{
     const modes=['off','soft','strong'];
     setMagnet(modes[(modes.indexOf(chart.magnet)+1)%modes.length]);
   });
+  magnet.classList.add('icon-magnet');
   setMagnet(chart.magnet);
   id('magnet-mode').onchange=event=>setMagnet(event.target.value);
   const families=[
@@ -158,7 +164,7 @@ export function drawingTools(chart, {choose, cancel}) {
     const select=tool=>{off();choose(tool);};
     const button=add(tools[0][0],label,key,anchor=>{
       if (tools.length===1) select(tools[0][2]);
-      else options(anchor,tools.map(([glyph,name,tool])=>[glyph,name,()=>select(tool)]));
+      else options(anchor,tools.map(([glyph,name,tool])=>[glyph,drawingById.get(tool)?.name ?? name,()=>select(tool)]));
     });
     button.dataset.tools=tools.map(tool=>tool[2]).join(' ');
     if (tools.length>1) {

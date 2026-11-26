@@ -7,6 +7,7 @@ import {simulatedFeed} from './feed.mjs';
 import {catalogNames, catalogRecording, stressRecording} from './catalog.mjs';
 import {chartEditor} from './editor.mjs';
 import {studyValues} from '../src/studies.mjs';
+import {footprintRows} from '../src/footprint.mjs';
 import {drawingTools} from './drawing-tools.mjs';
 import {drawingCatalog,drawingById,drawingFigure,dataTools} from '../src/drawings.mjs';
 import {drawingLibrary} from './drawing-library.mjs';
@@ -36,7 +37,14 @@ const chart = new CandleChart(controls.chart, {
     addDrawingPoint(point.anchor);
   },
   onHover: inspectBar,
-  onConfigure(id) { if (id && !state.drawing && !state.justDrew) openEditor(id); },
+  onConfigure(id) {if (id && !state.drawing) openEditor(id);},
+  onSelectObject(id) {
+    const badge=element('object-selection');
+    const layer=state.recording?.layers.find(item=>item.id===id);
+    badge.hidden=!id;
+    badge.textContent=id==='candles'?'Candles · ⋯':(layer?.groupName ?? layer?.name ?? '')+' · ⋯';
+    badge.onclick=()=>openEditor(id);
+  },
   onDeselectDrawing:()=>setDrawing(false),
   onSelectDrawing(id) {if (!state.drawing && !state.lockDrawings) editDrawing(id);},
   onStroke(stroke) {if(state.drawing) {state.drawing=stroke;commitDrawing();}},
@@ -52,6 +60,16 @@ const chart = new CandleChart(controls.chart, {
   onPaint(elapsed) {
     toolsRail.redraw();
     element('return-latest').hidden=chart.followEnd;
+    const axisWidth=chart.canvas.clientWidth-chart.frame.axisRight+4;
+    if (axisWidth!==state.axisWidth) {
+      state.axisWidth=axisWidth;
+      chart.canvas.parentElement.style.setProperty('--price-axis-space',axisWidth+'px');
+    }
+    element('restore-panes').hidden=!chart.focusedPane;
+    if (state.summaryPane!==chart.focusedPane) {
+      state.summaryPane=chart.focusedPane;
+      updateSummary(state.hover?.index ?? state.selected);
+    }
     element('scale-auto').setAttribute('aria-pressed',String(!chart.axisRanges.has('main')));
     const logButton=element('scale-log');
     logButton.setAttribute('aria-pressed',String(chart.logActive));
@@ -117,9 +135,10 @@ const library = drawingLibrary(chart,{
     const {locked,keep,scope}=options;
     state.lockDrawings=locked;
     state.keepDrawing=keep;
-    chart.drawingVisibility={drawings:!['drawings','all'].includes(scope),
+    chart.drawingVisibility={widgets:scope!=='all',drawings:!['drawings','all'].includes(scope),
       indicators:!['indicators','all'].includes(scope),events:!['events','all'].includes(scope)};
     if (locked || !chart.drawingVisibility.drawings) setDrawing(false);
+    if (state.widgets) state.widgets(state.widgetCursor);
     inspectBar(state.hover);
     chart.schedule();
   }
@@ -142,16 +161,29 @@ const openEditor = chartEditor(chart, {
     if (!response.ok) throw new Error(result.error);
     if (base !== state.base) return;
     const fields = Object.fromEntries(Object.entries(base.inputs).map(([k,f])=>[k,{...f,value:inputs[k]}]));
-    refreshStudies({...base,layers:result.layers,inputs:fields});
+    const additions=base.layers.filter(layer=>layer.id.startsWith('added-'));
+    refreshStudies({...base,layers:[...result.layers,...additions],inputs:fields});
   },
   changePreset(value) {
-    const p = state.original.parameterPreset;
-    state.preset = value;
-    refreshStudies({...state.original, layers: value === p.other ? p.layers : state.original.layers});
+    const original=state.original;
+    const p=original.parameterPreset;
+    state.preset=value;
+    const additions=state.base.layers.filter(layer=>layer.id.startsWith('added-'));
+    refreshStudies({...state.base,layers:[...(value===p.other?p.layers:original.layers),...additions]});
   },
-  replaceStudy(id, period, sumPeriod) {
-    const base = {...state.base, layers: state.base.layers.map(layer => layer.id !== id ? layer :
-      {...layer, period, sumPeriod, name: layer.study + ' ' + period, items: studyValues(layer.study, state.base.candles, period, sumPeriod)})};
+  onStudyChange() {
+    updateSummary(state.hover?.index ?? state.selected);
+    footprintDetails(state.selected);
+    updateObjectTree();
+  },
+  replaceStudy(id,patch) {
+    const base={...state.base,layers:state.base.layers.map(layer=>{
+      if (layer.id!==id) return layer;
+      const next={...layer,...patch};
+      next.name=next.study+' '+next.period;
+      next.items=studyValues(next.study,state.base.candles,next.period,next.sumPeriod,next);
+      return next;
+    })};
     if (state.base.indicatorReadouts) {
       const original = state.original.layers.find(layer => layer.id === id);
       const others = (state.original.indicatorReadouts || []).filter(r => r.name !== original?.name);
@@ -189,12 +221,14 @@ function moveAnchors(tool, anchors, key, anchor) {
 function put(id, value) { controls[id].textContent = value; }
 
 function setDrawing(active, message = '') {
-  chart.editHandles = null;
+  chart.editHandles=null;
   state.activeDrawing=null;
+  if (active) {chart.setSelectedObject(null);if (chart.focusedPane && chart.focusedPane!=='main') chart.togglePane(null);}
   library.context();
   if (active) toolsRail.off();
   toolsRail.activate(active ? element('drawing-tool').value : null);
   chart.previewAnchor = chart.previewStart = chart.lastDrawTap = null;
+  if (active) chart.lastTap=null;
   chart.freeStroke=active && ['brush','highlighter'].includes(element('drawing-tool').value);
   chart.projectDrawing=false;
   chart.drawingPreview = active ? (anchor,start,stroke) => {
@@ -223,6 +257,7 @@ function showDrawings() {
   const {base, cursor, zones} = state;
   state.recording = zones.length ? readRecording({...base,version:2,panels:base.panels.slice(1),layers:[...base.layers,...zones]}) : base;
   chart.setRecording(state.recording, cursor + 1, {preserveView: true});
+  for (const drawing of zones) chart.setLayerVisible(drawing.id,drawing.visible!==false);
   element('undo-zone').hidden=!state.undoDrawings.length || state.mode==='feed';
   element('redo-zone').hidden=!state.redoDrawings.length || state.mode==='feed';
   library.save();
@@ -279,7 +314,6 @@ function commitDrawing() {
   rememberDrawings();
   state.zones.push({...shape,id,anchors,text,manualTool:tool,name:name+' '+state.drawingSerial,
     color:'#93a9d0',autoscale:false,opacity:shape.kind==='rect'?.25:.95,...library.template(tool)});
-  state.justDrew = true; setTimeout(() => {state.justDrew = false;},450);
   setDrawing(false);
   showDrawings();
   if (state.keepDrawing) startDrawing();
@@ -347,11 +381,14 @@ function compactPrices({open, high, low, close}) {
 
 function readouts(index) {
   if (chart.drawingVisibility?.indicators===false) return '';
-  const values = [...(state.recording.readoutsByBar.get(index) ?? [])];
-  for (const entry of chart.layerReadouts(index))
-    if (Number.isFinite(entry.value) && !values.some(v=>v.name===entry.name)) values.push(entry);
-  return values.slice(0, 4)
-    .map(({name, value}) => `${name} ${state.price.format(value)}`).join(' · ');
+  const matching=state.recording.layers.map(layer=>layer.name);
+  const values=(state.recording.readoutsByBar.get(index) ?? []).filter(entry=>!matching.includes(entry.name) && !chart.focusedPane);
+  for (const entry of chart.layerReadouts(index)) if (Number.isFinite(entry.value)) values.push(entry);
+  return values.slice(0,6).map(({id,name,value,precision,labelInputs})=>{
+    const layer=labelInputs && state.recording.layers.find(item=>item.id===id);
+    const label=layer?.study ? layer.study+' ('+layer.period+', '+(layer.source ?? 'close')+')' : name;
+    return label+' '+chart.formatStudy(value,precision);
+  }).join(' · ');
 }
 
 function updateSummary(index) {
@@ -428,20 +465,28 @@ function selectBar(index) {
 
 function footprintDetails(index) {
   const box = element('footprint-detail');
-  const layer = state.recording.layers.find(l => l.kind === 'footprint' && !chart.hiddenLayers.has(l.id));
+  const layer=state.recording.layers.find(layer=>layer.kind==='footprint' && chart.layerShown(layer));
   const bar = layer?.points.get(index)?.find(item => item.known <= state.cursor);
   box.hidden = !bar;
   if (!bar) return;
   const volume = new Intl.NumberFormat('es-CO',{maximumFractionDigits:1});
-  const table = document.createElement('table');
-  const delta = bar.levels.reduce((s,l)=>s+l.ask-l.bid,0);
+  const table=document.createElement('table');
+  const style={...layer,...chart.layerStyles.get(layer.id)};
+  const rows=footprintRows(bar,style);
+  const delta=bar.levels.reduce((s,l)=>s+l.ask-l.bid,0);
+  const mode=style.footprintMode ?? 'bidask';
+  const columns=mode==='delta' ? ['Delta'] : mode==='volume' ? ['Volume'] : ['Bid','Ask'];
   table.createCaption().textContent = 'Footprint · Δ ' + volume.format(delta);
   const header = table.createTHead().insertRow();
-  for (const text of ['Precio','Bid','Ask']) header.append(Object.assign(document.createElement('th'),{textContent:text}));
+  for (const text of ['Precio',...columns]) header.append(Object.assign(document.createElement('th'),{textContent:text}));
   const body = table.createTBody();
-  for (const level of [...bar.levels].sort((a,b)=>b.price-a.price)) {
-    const row = body.insertRow(); row.dataset.poc = String(level.price===bar.poc);
-    for (const value of [(level.price===bar.poc?'POC · ':'')+state.price.format(level.price),volume.format(level.bid),volume.format(level.ask)]) row.insertCell().textContent=value;
+  for (const level of [...rows.levels].reverse()) {
+    const row=body.insertRow();
+    const poc=level.price===rows.poc && style.poc!==false;
+    row.dataset.poc=String(poc);
+    row.insertCell().textContent=(poc?'POC · ':'')+chart.formatStudy(level.price,style.precision);
+    const amounts=mode==='delta' ? [level.ask-level.bid] : mode==='volume' ? [level.ask+level.bid] : [level.bid,level.ask];
+    for (const amount of amounts) row.insertCell().textContent=volume.format(amount);
   }
   box.replaceChildren(table);
 }
@@ -474,7 +519,8 @@ function moveCursor(index, follow) {
   if (state.mode === 'replay') state.replayCursor = state.cursor;
   chart.setCount(state.cursor + 1, follow);
   selectBar(state.cursor);
-  state.widgets(state.cursor);
+  state.widgetCursor=state.cursor;
+  state.widgets(state.widgetCursor);
   renderEvents();
   updateTransport();
   if (controls.next.disabled) pause();
@@ -498,7 +544,8 @@ function play() {
       state.cursor = received.times.length - 1;
       chart.setRecording(received, received.times.length, {preserveView: true});
       selectBar(state.cursor);
-      state.widgets(closed);
+      state.widgetCursor=closed;
+      state.widgets(state.widgetCursor);
       renderEvents();
       put('progress', `${date.format(received.times.at(-1))} UTC`);
     }, status => {
@@ -557,6 +604,7 @@ function load(recording, source) {
   state.catalogCase = false;
   state.preset = null;
   state.drawingSerial=0;
+  state.studySerial=0;
   state.undoDrawings=[];
   state.redoDrawings=[];
   element('chart-summary').open=true;
@@ -613,20 +661,18 @@ function load(recording, source) {
     floating: element('floating-widgets')}, recording, action => {
     if (action === 'latest') chart.setOffset(chart.maxOffset);
     if (action === 'play') state.timer ? pause() : play();
-  });
+  },id=>!chart.hiddenLayers.has(id) && chart.drawingVisibility.widgets!==false);
   for (const layer of recording.layers) chart.setLayerVisible(layer.id, layer.visible !== false);
   renderToggles();
   setMode('replay');
   if (state.zones.length) showDrawings();
 }
 
-function renderToggles() {
-  const recording = state.recording;
-  const toggles = element('layer-toggles');
+function renderToggles(toggles=element('layer-toggles')) {
+  const recording=state.recording;
   toggles.replaceChildren();
   const groups=new Map();
   for (const layer of recording.layers) {
-    if (['table', 'button'].includes(layer.kind)) continue;
     const key=layer.group ?? layer.id;
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push(layer);
@@ -636,23 +682,115 @@ function renderToggles() {
     const name=layer.groupName ?? layer.name;
     const label = document.createElement('label');
     const input = document.createElement('input');
-    input.type='checkbox'; input.checked=members.some(l=>!chart.hiddenLayers.has(l.id));
+    const widget=['table','button'].includes(layer.kind);
+    input.type='checkbox';input.checked=members.some(item=>!chart.hiddenLayers.has(item.id));
     input.addEventListener('change', () => {
+      const drawing=state.zones.find(item=>item.id===layer.id);
+      if (drawing) {
+        rememberDrawings();
+        drawing.visible=input.checked;
+        showDrawings();
+        return;
+      }
       for (const member of members) chart.setLayerVisible(member.id,input.checked);
-      if (input.checked && layer.kind === 'footprint') chart.focusFootprint();
+      if (widget) state.widgets(state.widgetCursor);
+      else if (input.checked && layer.kind==='footprint') chart.focusFootprint();
       selectBar(state.selected);
+      if (toggles!==element('layer-toggles')) renderToggles();
+      else updateObjectTree();
     });
     label.append(input, ' ' + name);
     const row = document.createElement('div'); row.className = 'layer-row';
     const settings = document.createElement('button');
-    settings.textContent = 'Ajustar'; settings.setAttribute('aria-label','Configurar ' + name);
-    settings.onclick = () => openEditor(layer.id);
-    row.append(label,settings); toggles.append(row);
+    settings.textContent='⋯';settings.setAttribute('aria-label','Settings · '+name);
+    settings.onclick=()=>{element('object-tree').close();openEditor(layer.id);};
+    row.append(label);
+    if (!widget) row.append(settings);
+    else row.append(Object.assign(document.createElement('small'),{textContent:'Widget'}));
+    toggles.append(row);
   }
-  element('layer-options').hidden = !toggles.children.length;
+  if (toggles===element('layer-toggles')) {
+    element('layer-options').hidden=!toggles.children.length;
+    updateObjectTree();
+  }
 }
 
-buttons.forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
+function updateObjectTree() {
+  if (element('object-tree').open) renderToggles(element('object-tree-list'));
+}
+
+const builtInStudies=['SMA','EMA','RSI','DEMA','TEMA','MassIndex'];
+function addIndicator(study) {
+  const base=state.base;
+  if (!base.candles.length) return;
+  const period=study==='MassIndex'?9:study==='RSI'?14:20;
+  let id;
+  do { id='added-'+study+'-'+(++state.studySerial); }
+  while (base.layers.some(layer=>layer.id===id));
+  const oscillator=['RSI','MassIndex'].includes(study);
+  if (oscillator && base.panels.length>=8) return;
+  const panel=oscillator?id:'main';
+  const added={id,name:study+' '+period,group:id,groupName:study,kind:'line',panel,study,period,color:'#7195dc',
+    items:studyValues(study,base.candles,period,25)};
+  const layers=[...base.layers,added];
+  if (study==='RSI') for (const [name,referenceValue] of [['Upper',70],['Lower',30]]) {
+    layers.push({id:id+'-'+name,group:id,groupName:'RSI',name,referenceValue,panel,kind:'segment',dash:'dashed',
+      color:'#748198',items:[{time:base.times[0],to:base.times.at(-1),value:referenceValue,toValue:referenceValue}]});
+  }
+  const panels=oscillator?[...base.panels,{id:panel,name:study}]:base.panels;
+  refreshStudies({...base,version:2,layers,panels});
+  element('indicator-picker').close();
+}
+
+function renderIndicatorPicker() {
+  const filter=element('indicator-search').value.trim().toLowerCase();
+  element('add-indicator-list').replaceChildren(...builtInStudies.filter(study=>study.toLowerCase().includes(filter)).map(study=>{
+    const button=document.createElement('button');
+    button.type='button';button.textContent=study+' ＋';button.disabled=!state.base.candles.length;
+    button.onclick=()=>addIndicator(study);
+    return button;
+  }));
+  const examples=element('study-examples');
+  examples.replaceChildren(...[...element('catalog').options].filter(option=>option.value && option.text.toLowerCase().includes(filter)).map(option=>{
+    const button=document.createElement('button');
+    button.type='button';button.textContent=option.text;
+    button.onclick=()=>{element('indicator-picker').close();element('catalog').value=option.value;
+      element('catalog').dispatchEvent(new Event('change'));};
+    return button;
+  }));
+  examples.parentElement.open=Boolean(filter);
+}
+function closeMenu(name) {
+  const menu=element(name);
+  if (menu.matches(':popover-open')) menu.hidePopover();
+}
+element('open-indicator-picker').onclick=()=>{
+  closeMenu('chart-menu');element('indicator-search').value='';renderIndicatorPicker();element('indicator-picker').showModal();
+};
+element('indicator-search').oninput=renderIndicatorPicker;
+element('open-object-tree').onclick=()=>{closeMenu('chart-menu');element('object-tree').showModal();updateObjectTree();};
+element('open-chart-appearance').onclick=()=>{closeMenu('chart-menu');openEditor();};
+element('restore-panes').onclick=()=>chart.togglePane(null);
+element('superimpose-wicks').onchange=event=>{chart.superimposeWicks=event.target.checked;chart.schedule();};
+element('draw-magnet').onclick=()=>element('tools-rail').querySelector('[aria-keyshortcuts=M]').click();
+element('draw-visibility').onclick=()=>{
+  const drawing=state.zones.find(item=>item.id===state.activeDrawing);
+  if (!drawing) return;
+  rememberDrawings();
+  drawing.visible=false;
+  setDrawing(false);
+  showDrawings();
+};
+for (const [button,front] of [['draw-front',true],['draw-back',false]]) element(button).onclick=()=>{
+  const drawing=state.zones.find(item=>item.id===state.activeDrawing);
+  if (!drawing) return;
+  rememberDrawings();
+  const orders=state.zones.map(item=>item.order ?? 0);
+  drawing.order=front ? Math.max(0,...orders)+1 : Math.min(0,...orders)-1;
+  showDrawings();closeMenu('draw-order');
+};
+
+buttons.forEach(button=>button.addEventListener('click',()=>{setMode(button.dataset.mode);closeMenu('chart-menu');}));
 let request = 0;
 async function openExample(name) {
   const current = ++request;
@@ -687,7 +825,6 @@ element('catalog').addEventListener('change', event => {
 });
 catalogNames().then(names => { for (const name of names) element('catalog').add(new Option(name,name)); })
   .catch(() => {element('catalog').options[0].textContent='Catálogo sin generar';});
-element('appearance').onclick = () => {element('chart-settings').open=false; openEditor();};
 element('drawing-image').onchange=event=>{
   const file=event.target.files[0];
   event.target.value='';
@@ -770,7 +907,7 @@ document.addEventListener('keydown', event=>{
   if (event.key==='Enter' && event.target===controls.chart && pathTool() && state.drawing?.length>=minimumPoints(element('drawing-tool').value)) { event.preventDefault(); commitDrawing(); }
 });
 document.addEventListener('pointerdown',event=>{
-  if (chart.editHandles && event.target!==controls.chart && !event.target.closest('#finish-edit, #selected-drawing, dialog')) setDrawing(false);
+  if (chart.editHandles && event.target!==controls.chart && !event.target.closest('#finish-edit,#selected-drawing,#drawing-quick-actions,#draw-order,dialog')) setDrawing(false);
 });
 element('right-margin-mode').addEventListener('change', event => chart.setRightMarginMode(event.target.value));
 element('show-summary').addEventListener('change', event => {

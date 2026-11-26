@@ -63,7 +63,7 @@ export function drawingLibrary(chart,callbacks) {
       renderControls();
       return;
     }
-    const filtered=drawingCatalog.filter(tool=>query ? shorten(tool.name+' '+tool.category).includes(query) :
+    const filtered=drawingCatalog.filter(tool=>query ? shorten(tool.name+' '+tool.alias+' '+tool.category).includes(query) :
       category==='Favoritos' ? saved.favorites.includes(tool.id) : tool.category===category);
     let previousCategory;
     for (const tool of filtered) {
@@ -311,10 +311,21 @@ export function drawingLibrary(chart,callbacks) {
 
   const context=byId('selected-drawing');
   const grip=byId('draw-context-grip');
-  positionToolbar(context,context.parentElement,grip);
+  const dock=byId('drawing-toolbar-dock');
+  function dockContext(value) {
+    dock.checked=value;
+    if (value) context.parentElement.prepend(context);
+    else context.parentElement.style.removeProperty('--options-dock-height');
+  }
+  const place=positionToolbar(context,context.parentElement,grip,undefined,{dock:'above',onPosition:dockContext});
+  dock.onchange=()=>place(dock.checked?'above':'floating');
+  new ResizeObserver(()=>{
+    context.parentElement.style.setProperty('--options-dock-height',dock.checked && !context.hidden ? context.offsetHeight+'px':'0px');
+  }).observe(context);
   function renderContext() {
     selected=callbacks.all()?.find(layer=>layer.id===callbacks.drawing());
     context.hidden=!selected;
+    byId('drawing-quick-actions').hidden=!selected;
     if (!selected) return;
     byId('draw-context-name').textContent=selected.name;
     byId('draw-context-color').value=selected.color ?? '#93a9d0';

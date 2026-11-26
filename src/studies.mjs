@@ -32,9 +32,15 @@ function wilderRsi(source, period) {
   });
 }
 
-export function studyValues(study, candles, period, sumPeriod = 25) {
+export function studyValues(study,candles,period,sumPeriod=25,{source:priceSource='close',offset=0}={}) {
   if (![period, sumPeriod].every(n => Number.isInteger(n) && n >= 1 && n <= 500)) throw new RangeError('Período fuera de rango.');
-  const source = candles.map(b => study === 'MassIndex' ? b.high - b.low : b.close);
+  const source=candles.map(bar=>{
+    if (study==='MassIndex') return bar.high-bar.low;
+    if (priceSource==='hl2') return (bar.high+bar.low)/2;
+    if (priceSource==='hlc3') return (bar.high+bar.low+bar.close)/3;
+    if (priceSource==='ohlc4') return (bar.open+bar.high+bar.low+bar.close)/4;
+    return bar[priceSource] ?? bar.close;
+  });
   let values;
   if (study === 'RSI') values = wilderRsi(source,period);
   else if (study === 'SMA') values = average(source, period);
@@ -53,5 +59,9 @@ export function studyValues(study, candles, period, sumPeriod = 25) {
       } else throw new Error('Estudio desconocido.');
     }
   }
-  return values.flatMap((value, i) => Number.isFinite(value) ? [{time: candles[i].time, value}] : []);
+  return values.flatMap((value,index)=>{
+    const target=candles[index+offset];
+    if (!Number.isFinite(value) || !target) return [];
+    return [{time:target.time,value,...(offset<0 ? {availableAt:candles[index].time} : {})}];
+  });
 }

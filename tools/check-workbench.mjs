@@ -71,7 +71,7 @@ try {
   await change('drawing-tool','segment');
   await page("document.querySelector('#draw-zone').click()");
   await click(cx-75,cy+20);await click(cx+45,cy+42);
-  await wait("document.querySelector('#layer-toggles').textContent.includes('Tendencia 1')");
+  await wait("document.querySelector('#layer-toggles').textContent.includes('Trend Line 1')");
   await wait("!document.querySelector('#finish-edit').hidden");
   await pointer('mousePressed',cx-75,cy+20,true);
   await pointer('mouseMoved',cx-55,cy+32,true);
@@ -123,6 +123,7 @@ try {
   await change('catalog','ZigZag');
   await wait("document.querySelector('#instrument').textContent.startsWith('ZigZag')");
   await page("document.querySelector('.layer-row button').click()");
+  await page("document.querySelector('[data-indicator-tab=style]').click()");
   await page(`{const field=[...document.querySelectorAll('#editor select')].find(s=>s.querySelector('[value=origin]'));field.value='origin';field.dispatchEvent(new Event('change'));}`);
   assert.ok(await page("!document.querySelector('#pivot-warning').hidden"));
   await page("document.querySelector('#editor').close()");
@@ -130,15 +131,15 @@ try {
   const zig=await send('Page.captureScreenshot',{format:'png'});
   await writeFile(join(output,'ZigZag-1280.png'),Buffer.from(zig.data,'base64'));
   {
-    const compute=await page("Boolean(document.querySelector('meta[name=chartropy-compute]'))");
     await change('catalog','RSI');
     await wait("document.querySelector('#instrument').textContent.startsWith('RSI')");
     assert.equal(await page("document.querySelectorAll('.layer-row').length"),1);
     await page("document.querySelector('.layer-row button').click()");
+    assert.equal(await page("document.querySelectorAll('#indicator-editor-tabs button').length"),3);
+    await page("{const input=document.querySelector('#editor-fields input[type=number]');input.value=7;input.dispatchEvent(new Event('change'));}");
+    await wait("document.querySelector('#editor-fields input[type=number]').value==='7'");
+    await page("document.querySelector('[data-indicator-tab=style]').click()");
     assert.equal(await page("[...document.querySelectorAll('#editor-fields label')].filter(l=>l.textContent.startsWith('Nivel')).length"),2);
-    await page(`{const input=document.querySelector('#editor-fields input[type=number]');input.value=7;input.dispatchEvent(new Event('change'));if(${compute}) document.querySelector('#editor-fields button').click();}`);
-    if (compute) await wait("document.querySelector('#editor-fields input[type=number]').value==='7' && !document.querySelector('#editor-fields button').disabled");
-    else await wait("document.querySelector('#editor-fields input[type=number]').value==='7'");
     await page(`{const input=[...document.querySelectorAll('#editor-fields label')].find(l=>l.textContent.startsWith('Nivel')).querySelector('input');input.value=75;input.dispatchEvent(new Event('change'));}`);
     await paint();
     await page("document.querySelector('#editor').close()");
@@ -174,7 +175,8 @@ try {
   await page("document.querySelector('#chart').scrollIntoView({block:'center'})");
   await paint();
   await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
-  const [mx,my,mw,mh]=await page("(()=>{const r=document.querySelector('#chart').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()");
+  const chartBounds=()=>page("(()=>{const r=document.querySelector('#chart').getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()");
+  let [mx,my,mw,mh]=await chartBounds();
   await page(`globalThis.cross=[];const chartContext=document.querySelector('#chart').getContext('2d');
     const dash=chartContext.setLineDash,move=chartContext.moveTo;
     chartContext.setLineDash=function(args){this.tracking=args[0]===3&&args[1]===4;if(this.tracking) cross=[];dash.call(this,args)};
@@ -200,10 +202,12 @@ try {
   await page("document.querySelector('[aria-keyshortcuts=H]').click()");
   assert.equal(await page("document.querySelectorAll('#tool-options button').length"),4);
   await page("document.querySelector('#tool-options').hidePopover()");
+  await change('toolbar-orientation','horizontal');
   await page("document.querySelector('.tool-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
   assert.equal(await page("document.querySelector('.chart-body').dataset.tools"),'floating');
   assert.ok(await page("document.querySelector('.tool-strip').scrollWidth>document.querySelector('.tool-strip').clientWidth"));
-  await change('toolbar-placement','side');
+  await page("document.querySelector('.tool-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  assert.equal(await page("document.querySelector('.chart-body').dataset.tools"),'side');
   await page("document.querySelector('#open-drawing-library').click()");
   await paint();
   const sheetShot=await send('Page.captureScreenshot',{format:'png'});
@@ -214,24 +218,31 @@ try {
   assert.equal(await page("document.querySelectorAll('.drawing-card-action').length"),1);
   await page("document.querySelector('.drawing-card-action').click()");
   await paint();
+  [mx,my,mw,mh]=await chartBounds();
   const contact={x:mx+mw*.18,y:my+mh*.72};
   const stamp=async()=>{await touch('touchStart',contact.x,contact.y);await touch('touchEnd');};
   const aim=async(dx,dy)=>{
     await touch('touchStart',contact.x,contact.y);
     await touch('touchMove',contact.x+dx,contact.y+dy);
+    await paint();
+    await page('globalThis.previewStrokes=0');
     await touch('touchEnd');
     await paint();
   };
   await aim(-40,25);
   assert.ok(await page("document.querySelector('#finish-edit').hidden"),'Arrastrar no agrega vértices');
   await stamp();
+  await page(`globalThis.previewStrokes=0;
+    const stroke=chartContext.stroke;
+    chartContext.stroke=function(){if(this.strokeStyle==='#a8bdde') previewStrokes++;stroke.call(this);};`);
   await aim(54,-59);
+  assert.ok(await page('previewStrokes>0'),'La vista previa debe seguir visible al salir el dedo');
   await stamp();
   await aim(61,51);
   await stamp();
   await stamp();
   await paint();
-  assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag manual/);
+  assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag Path/);
   assert.equal(await page("Object.values(JSON.parse(localStorage.getItem('chartropy.drawings.v1')).recordings)[0].layers[0].anchors.length"),3);
   assert.ok(await page("!document.querySelector('#finish-edit').hidden"),'ZigZag conserva los puntos editables al terminar');
   await page("document.querySelector('#draw-context-width').click();document.querySelector('#draw-context-settings').click()");
@@ -248,10 +259,76 @@ try {
   const mobile=await send('Page.captureScreenshot',{format:'png'});
   await writeFile(join(output,'cursor-touch-390.png'),Buffer.from(mobile.data,'base64'));
   await change('example','price');
-  assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag manual/);
+  assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag Path/);
   await page("document.querySelector('#open-drawing-library').click();document.querySelector('#open-drawing-manager').click()");
-  assert.match(await page("document.querySelector('#drawing-manager-list').textContent"),/ZigZag manual/);
+  assert.match(await page("document.querySelector('#drawing-manager-list').textContent"),/ZigZag Path/);
   await page("document.querySelector('#drawing-manager').close()");
+  await change('example','price');
+  await change('toolbar-orientation','vertical');
+  await page("document.querySelector('#chart').scrollIntoView({block:'center'})");
+  await paint();
+  assert.equal(await page("document.querySelector('#show-tooltip').checked"),false);
+  assert.equal(await page("document.querySelector('#superimpose-wicks').checked"),false);
+  await page(`globalThis.touchEvents=[];for(const name of ['pointerdown','pointerup','pointercancel','click']) document.addEventListener(name,event=>touchEvents.push([name,event.target.id,Math.round(performance.now()),event.clientX,event.clientY]),true);
+    globalThis.mobileCandles=[];globalThis.rsiSegments=[];globalThis.rsiTop=null;
+    globalThis.editorClicks=0;
+    document.querySelector('#editor').addEventListener('click',()=>editorClicks++);
+    const body=chartContext.fillRect, label=chartContext.fillText, lineTo=chartContext.lineTo;
+    chartContext.fillRect=function(x,y,w,h){
+      if(['#b2c4db','#8b778e'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+        const r=this.canvas.getBoundingClientRect();mobileCandles.push([r.x+x+w/2,r.y+y+h/2]);
+      }
+      return body.call(this,x,y,w,h);
+    };
+    chartContext.fillText=function(text,x,y,width){
+      if(text==='RSI') rsiTop=y-10;
+      return width===undefined ? label.call(this,text,x,y) : label.call(this,text,x,y,width);
+    };
+    chartContext.lineTo=function(x,y){
+      if(this.strokeStyle==='#7195dc' && x>this.canvas.clientWidth*.18 && x<this.canvas.clientWidth*.38) rsiSegments.push([x,y]);
+      return lineTo.call(this,x,y);
+    };
+    document.querySelector('#zoom-in').click();`);
+  await wait('mobileCandles.length>12');
+  const [mobileCandleX,mobileCandleY]=await page('mobileCandles[Math.floor(mobileCandles.length*.45)]');
+  const tap=async(x,y)=>{await touch('touchStart',x,y);await touch('touchEnd');};
+  await tap(mobileCandleX,mobileCandleY);
+  assert.ok(await page("document.querySelector('#object-selection').textContent.includes('Candles') && !document.querySelector('#object-selection').hidden && !document.querySelector('#editor').open"));
+  await tap(mobileCandleX,mobileCandleY);
+  try {await wait("document.querySelector('#editor').open");}
+  catch (error) {throw new Error(JSON.stringify(await page("({touchEvents,selection:document.querySelector('#object-selection').textContent})")),{cause:error});}
+  assert.equal(await page('editorClicks'),0,'El tap que abre el editor no puede activar sus controles');
+  await page("document.querySelector('#editor').close()");
+
+  await page("document.querySelector('#open-object-tree').click()");
+  await page("[...document.querySelectorAll('#object-tree-list label')].find(label=>label.textContent.trim()==='Estado').querySelector('input').click()");
+  assert.equal(await page("document.querySelector('.chart-window').hidden"),true);
+  await page("[...document.querySelectorAll('#object-tree-list label')].find(label=>label.textContent.trim()==='Estado').querySelector('input').click()");
+  assert.equal(await page("document.querySelector('.chart-window').hidden"),false);
+  await page("document.querySelector('#object-tree').close();document.querySelector('#open-indicator-picker').click()");
+  await page("[...document.querySelectorAll('#add-indicator-list button')].find(b=>b.textContent.startsWith('RSI')).click()");
+  await wait('rsiTop!==null && rsiSegments.length>0');
+  const [ax,ay]=await chartBounds();
+  const [rsix,rsiy]=await page('rsiSegments.at(-1)');
+  await tap(ax+rsix,ay+rsiy);
+  assert.match(await page("document.querySelector('#object-selection').textContent"),/RSI/);
+  await tap(ax+rsix,ay+rsiy);
+  await wait("document.querySelector('#editor').open && document.querySelector('#editor-title').textContent==='RSI'");
+  assert.equal(await page('editorClicks'),0);
+  await page("document.querySelector('#editor').close()");
+  await page("document.querySelector('#chart').scrollIntoView({block:'center'})");
+  await paint();
+  const panelTop=await page('rsiTop');
+  const [px,py,pw]=await chartBounds();
+  const axisSpace=await page("parseFloat(document.querySelector('#chart').parentElement.style.getPropertyValue('--price-axis-space'))");
+  const empty=[px+pw-axisSpace-7,py+panelTop+15];
+  assert.equal(await page("document.elementFromPoint("+empty[0]+","+empty[1]+").id"),'chart');
+  await tap(...empty);await tap(...empty);
+  try {await wait("!document.querySelector('#restore-panes').hidden && rsiTop<"+panelTop/2);}
+  catch (error) {throw new Error(JSON.stringify(await page("({events:touchEvents.slice(-10),rsiTop,selection:document.querySelector('#object-selection').textContent})")),{cause:error});}
+  await page("document.querySelector('#restore-panes').click()");
+  await wait("document.querySelector('#restore-panes').hidden && rsiTop>="+(panelTop-1));
+
   if(process.argv.includes('--gallery')){
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     const names=await page("Array.from(document.querySelector('#catalog').options,o=>o.value).filter(Boolean)");
@@ -273,4 +350,5 @@ try {
     console.log(names.length+' vistas individuales dibujadas y capturadas.');
   }
   assert.deepEqual(errors,[]);
+  console.log('Gestos, edición e indicadores verificados en escritorio y móvil emulado.');
 } finally {socket?.close();processHandle.kill();}
