@@ -14,7 +14,7 @@ import {drawingLibrary} from './drawing-library.mjs';
 
 const element = id => document.getElementById(id);
 const controls = Object.fromEntries(['chart', 'source', 'instrument', 'recording', 'error', 'navigation',
-  'latest', 'transport', 'play', 'previous', 'next', 'cursor', 'position', 'progress', 'timing',
+  'transport', 'play', 'previous', 'next', 'cursor', 'position', 'progress', 'timing',
   'selected-time', 'ohlc', 'event-count', 'events', 'jump-event'].map(id => [id, element(id)]));
 const buttons = [...document.querySelectorAll('[data-mode]')];
 const date = new Intl.DateTimeFormat('es-CO', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC', hourCycle: 'h23'});
@@ -127,10 +127,14 @@ const library = drawingLibrary(chart,{
       layer.anchors=layer.anchors.map(anchor=>({...anchor,value:layer.anchors[0].value}));
     if ('text' in patch || 'anchors' in patch) Object.assign(layer,drawingGeometry(layer.manualTool,layer.anchors,layer.items[0].availableAt,layer.text));
     showDrawings();
-    if ('anchors' in patch && state.activeDrawing===id) editDrawing(id);
+    if (('anchors' in patch || 'locked' in patch) && state.activeDrawing===id) editDrawing(id);
   },
   remove:removeDrawing,
   select:editDrawing,
+  clone:cloneDrawing,
+  hide:hideDrawing,
+  order:orderDrawing,
+  openObjects:openObjectTree,
   controls(options) {
     const {locked,keep,scope}=options;
     state.lockDrawings=locked;
@@ -196,11 +200,13 @@ const openEditor = chartEditor(chart, {
 function editDrawing(id) {
     const layer = state.zones.find(l=>l.id===id);
     if (!layer || state.lockDrawings) return;
-    setDrawing(false, 'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.');
+    const message=layer.locked ? 'Los puntos de este dibujo están bloqueados.' :
+      'Arrastra un punto del dibujo. Pulsa Escape o Terminar para salir.';
+    setDrawing(false,message);
     state.activeDrawing=id;
     library.context();
     const anchors = layer.anchors.map(p=>({...p}));
-    chart.editHandles = {id,anchors,preview(key, anchor) {
+    chart.editHandles = {id,anchors,locked:layer.locked,preview(key, anchor) {
       const draft=moveAnchors(layer.manualTool,anchors,key,anchor);
       return drawingPreview(layer.manualTool,draft,layer.text,{...layer,...chart.layerStyles.get(id)});
     },move(key,anchor) {
@@ -309,15 +315,37 @@ function commitDrawing() {
   const text=tool==='image' ? state.drawingImage : element('drawing-text').value.trim() || 'Nota';
   const shape = drawingGeometry(tool,anchors,state.recording.times[state.cursor],text);
   const name = element('drawing-tool').selectedOptions[0].textContent;
-  let id;
-  do { id = state.drawingId + '-' + (++state.drawingSerial); } while (state.recording.layers.some(l=>l.id===id));
+  const id=nextDrawingId();
   rememberDrawings();
   state.zones.push({...shape,id,anchors,text,manualTool:tool,name:name+' '+state.drawingSerial,
-    color:'#93a9d0',autoscale:false,opacity:shape.kind==='rect'?.25:.95,...library.template(tool)});
+    color:chart.colors.ink,autoscale:false,opacity:shape.kind==='rect'?.25:1,...library.template(tool)});
   setDrawing(false);
   showDrawings();
   if (state.keepDrawing) startDrawing();
   else editDrawing(id);
+}
+
+function nextDrawingId() {
+  let id;
+  do { id=state.drawingId+'-'+(++state.drawingSerial); }
+  while (state.recording.layers.some(layer=>layer.id===id));
+  return id;
+}
+
+function cloneDrawing(id) {
+  const original=state.zones.find(layer=>layer.id===id);
+  if (!original) return;
+  const clone=structuredClone(original);
+  clone.id=nextDrawingId();
+  clone.name=original.name+' · copia';
+  clone.locked=false;
+  const delta=chart.priceArea ? (chart.priceArea.high-chart.priceArea.low)*.025 : 0;
+  clone.anchors=clone.anchors.map(point=>({...point,xOffset:(point.xOffset ?? 0)+.75,value:point.value-delta}));
+  Object.assign(clone,drawingGeometry(clone.manualTool,clone.anchors,original.items[0].availableAt,clone.text));
+  rememberDrawings();
+  state.zones.push(clone);
+  showDrawings();
+  editDrawing(clone.id);
 }
 
 const basicDrawings=new Set(['segment','ray','info-line','extended','trend-angle','horizontal','horizontal-ray',
@@ -768,27 +796,36 @@ element('open-indicator-picker').onclick=()=>{
   closeMenu('chart-menu');element('indicator-search').value='';renderIndicatorPicker();element('indicator-picker').showModal();
 };
 element('indicator-search').oninput=renderIndicatorPicker;
-element('open-object-tree').onclick=()=>{closeMenu('chart-menu');element('object-tree').showModal();updateObjectTree();};
+function openObjectTree() {
+  closeMenu('chart-menu');
+  element('object-tree').showModal();
+  updateObjectTree();
+}
+element('open-object-tree').onclick=openObjectTree;
 element('open-chart-appearance').onclick=()=>{closeMenu('chart-menu');openEditor();};
 element('restore-panes').onclick=()=>chart.togglePane(null);
 element('superimpose-wicks').onchange=event=>{chart.superimposeWicks=event.target.checked;chart.schedule();};
 element('draw-magnet').onclick=()=>element('tools-rail').querySelector('[aria-keyshortcuts=M]').click();
-element('draw-visibility').onclick=()=>{
+function hideDrawing() {
   const drawing=state.zones.find(item=>item.id===state.activeDrawing);
   if (!drawing) return;
   rememberDrawings();
   drawing.visible=false;
   setDrawing(false);
   showDrawings();
-};
-for (const [button,front] of [['draw-front',true],['draw-back',false]]) element(button).onclick=()=>{
+}
+element('draw-visibility').onclick=hideDrawing;
+function orderDrawing(front) {
   const drawing=state.zones.find(item=>item.id===state.activeDrawing);
   if (!drawing) return;
   rememberDrawings();
   const orders=state.zones.map(item=>item.order ?? 0);
   drawing.order=front ? Math.max(0,...orders)+1 : Math.min(0,...orders)-1;
-  showDrawings();closeMenu('draw-order');
-};
+  showDrawings();
+  closeMenu('draw-order');
+}
+for (const [id,front] of [['draw-front',true],['draw-back',false]])
+  element(id).onclick=()=>orderDrawing(front);
 
 buttons.forEach(button=>button.addEventListener('click',()=>{setMode(button.dataset.mode);closeMenu('chart-menu');}));
 let request = 0;
@@ -907,7 +944,7 @@ document.addEventListener('keydown', event=>{
   if (event.key==='Enter' && event.target===controls.chart && pathTool() && state.drawing?.length>=minimumPoints(element('drawing-tool').value)) { event.preventDefault(); commitDrawing(); }
 });
 document.addEventListener('pointerdown',event=>{
-  if (chart.editHandles && event.target!==controls.chart && !event.target.closest('#finish-edit,#selected-drawing,#drawing-quick-actions,#draw-order,dialog')) setDrawing(false);
+  if (chart.editHandles && event.target!==controls.chart && !event.target.closest('#finish-edit,#selected-drawing,#drawing-quick-actions,#draw-order,.drawing-popover,dialog')) setDrawing(false);
 });
 element('right-margin-mode').addEventListener('change', event => chart.setRightMarginMode(event.target.value));
 element('show-summary').addEventListener('change', event => {
@@ -930,7 +967,6 @@ for (const field of document.querySelectorAll('[data-margin]')) {
     if (field.validity.valid) chart.setMargins({[field.dataset.margin]: field.valueAsNumber});
   });
 }
-controls.latest.addEventListener('click',()=>chart.setOffset(chart.maxOffset));
 element('return-latest').onclick=()=>chart.setOffset(chart.maxOffset);
 element('scale-auto').onclick=()=>{chart.axisRanges.delete('main');chart.schedule();};
 element('scale-log').onclick=()=>chart.setPriceScale(chart.priceScale==='log'?'linear':'log');
@@ -943,8 +979,6 @@ function syncDisplayTimeframe() {
   chart.displayTimeframe=chart.higherOnly && minutes ? minutes%1440===0 ? 'D'+minutes/1440 :
     minutes%60===0?'H'+minutes/60:'M'+minutes : undefined;
 }
-element('zoom-in').addEventListener('click', () => chart.zoom(.8));
-element('zoom-out').addEventListener('click', () => chart.zoom(1.25));
 controls.previous.addEventListener('click', () => { pause(); moveCursor(state.cursor - 1, true); });
 controls.next.addEventListener('click', () => { pause(); moveCursor(state.cursor + 1, true); });
 controls.play.addEventListener('click', () => state.timer || state.stopFeed ? pause() : play());

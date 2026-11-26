@@ -29,8 +29,8 @@ function timeframeFields(container,original,update) {
 
 const byId = id => document.getElementById(id);
 export const palettes = {
-  Grafito: {bg:'#121419', paper:'#1b1e25', ink:'#e6e8ee', muted:'#a6adba', line:'#343945', up:'#b2c4db', down:'#8b778e', signal:'#dda867', selection:'#2d323e', accent:'#bbcae2', tint:'#313744'},
-  Porcelana: {bg:'#edeef1', paper:'#fdfdfd', ink:'#252934', muted:'#515d70', line:'#e1e4ea', up:'#3d668a', down:'#996657', signal:'#916119', selection:'#e4e9f1', accent:'#405c83', tint:'#e7ebf0'},
+  Grafito: {bg:'#10141b', paper:'#181e27', ink:'#edf1f7', muted:'#a5b1c2', line:'#2e3846', up:'#29a993', down:'#e06b79', signal:'#81a8ff', accent:'#a7c2ff', tint:'#2a3b55'},
+  Porcelana: {bg:'#edf1f7', paper:'#fdfdfd', ink:'#202b3c', muted:'#51617a', line:'#dce4ef', up:'#157e71', down:'#bf465d', signal:'#3d65cf', accent:'#284eae', tint:'#e6edfb'},
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
@@ -40,10 +40,16 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
   let activeId,activeTab='inputs';
   const tabs=byId('indicator-editor-tabs');
   for (const button of tabs.querySelectorAll('button')) button.onclick=()=>open(activeId,button.dataset.indicatorTab);
+  function setChartTone(hex) {
+    const channels=hex.slice(1).match(/../g).map(channel=>Number.parseInt(channel,16)/255);
+    const brightness=channels[0]*.2126+channels[1]*.7152+channels[2]*.0722;
+    document.documentElement.dataset.chartTone=brightness<.52 ? 'dark' : 'light';
+  }
   function applyPalette(name) {
     palette = name;
     for (const [key, value] of Object.entries(palettes[name])) document.documentElement.style.setProperty('--' + key, value);
     document.documentElement.style.setProperty('color-scheme', name === 'Porcelana' ? 'light' : 'dark');
+    setChartTone(palettes[name].paper);
     chart.refreshTheme();
   }
   applyPalette(palette);
@@ -81,7 +87,11 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
       select('Paneles de dibujos',[['light','Claros'],['theme','Paleta del gráfico']],drawingSurface(),setDrawingSurface);
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
-        field(label, 'color', chart.colors[key], value => {document.documentElement.style.setProperty('--' + key, value); chart.refreshTheme();});
+        field(label, 'color', chart.colors[key], value => {
+          document.documentElement.style.setProperty('--'+key,value);
+          if (key==='paper') setChartTone(value);
+          chart.refreshTheme();
+        });
       }
       select('Tipo de cursor',[['free','Cruz'],['dot','Punto'],['arrow','Flecha'],['off','Mano'],['erase','Borrador']],
         chart.crosshair==='snap' ? 'free' : chart.crosshair,value=>{chart.setCursor({mode:value});syncCursor();});

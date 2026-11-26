@@ -796,7 +796,8 @@ export class CandleChart {
     }
     const reserved = [...levelLabels];
     if (this.priceTag && candles[cursor] && last === cursor) reserved.push({labelY:y(candles[cursor].close)});
-    if (!studyOnly && this.editHandles && main.some(layer=>layer.id===this.editHandles.id && layer.items.length)) {
+    if (!studyOnly && this.editHandles && !this.editHandles.locked &&
+        main.some(layer=>layer.id===this.editHandles.id && layer.items.length)) {
       const anchors=this.editHandles.anchors.map((anchor,i)=>
         this.dragHandle?.handle.key===i ? this.dragHandle.anchor ?? anchor : anchor);
       const px=anchors.map(anchor=>x(this.indexForTime(anchor.time)+(anchor.xOffset??0)));
@@ -914,7 +915,8 @@ export class CandleChart {
     for (const pane of this.hitPanels) this.drawStudyLabels(pane,last);
     this.drawCursor(x,y,first,last);
     this.drawObjectSelection();
-    if (!studyOnly && this.editHandles && main.some(l=>l.id===this.editHandles.id && l.items.length)) {
+    if (!studyOnly && this.editHandles && !this.editHandles.locked &&
+        main.some(layer=>layer.id===this.editHandles.id && layer.items.length)) {
       this.editHandles.positions = [];
       for (const [key, anchor] of this.editHandles.anchors.entries()) {
         if (this.editHandles.anchors.length>30 && key>0 && key<this.editHandles.anchors.length-1) continue;

@@ -35,17 +35,10 @@
       <section class="plot" aria-label="Gráfico y controles">
         <div class="plot-bar">
           <label class="study-picker" hidden>Study examples <select id="catalog"><option value="">Catálogo TradeTropy</option></select></label>
-          <div role="group" aria-label="Vista del gráfico" class="zoom">
-            <button type="button" id="zoom-out" aria-label="Alejar gráfico">−</button>
-            <button type="button" id="zoom-in" aria-label="Ampliar gráfico">+</button>
-            <button type="button" id="latest">Última vela</button>
-
             <label class="drawing-picker" hidden>Dibujo <select id="drawing-tool"><option value="rect">Zona</option><option value="segment">Tendencia</option><option value="horizontal">Horizontal completa</option><option value="horizontal-segment">Segmento horizontal</option><option value="horizontal-ray">Rayo horizontal derecho</option><option value="horizontal-left">Rayo horizontal izquierdo</option><option value="ray">Rayo de tendencia</option><option value="extended">Línea extendida</option><option value="crossline">Línea cruzada</option><option value="info-line">Línea de información</option><option value="trend-angle">Ángulo de tendencia</option><option value="zigzag-path">ZigZag manual</option><option value="vertical">Vertical</option><option value="arrowline">Flecha</option><option value="fib">Fibonacci</option><option value="label">Texto</option></select></label>
             <label id="drawing-image-field" class="file-button" hidden>Elegir imagen<input id="drawing-image" type="file" accept="image/png,image/jpeg,image/webp"></label>
             <textarea id="drawing-text" aria-label="Texto del dibujo" rows="2" maxlength="240" hidden>Nota</textarea>
             <button type="button" id="draw-zone" aria-pressed="false" hidden>Dibujar</button>
-
-          </div>
         </div>
         <div class="chart-body" data-tools="side">
           <nav id="tools-rail" class="tools-rail" aria-label="Herramientas del gráfico"></nav>
@@ -63,14 +56,13 @@
           <div id="overlay-widgets" class="overlay-widgets"></div>
           <div id="floating-widgets" class="floating-widgets"></div>
           <nav id="selected-drawing" class="selected-drawing" aria-label="Editar dibujo seleccionado" hidden>
-            <button type="button" id="draw-context-grip" aria-label="Mover barra de edición">⠿</button>
-            <strong id="draw-context-name"></strong>
-            <input id="draw-context-color" type="color" aria-label="Color del dibujo">
-            <button type="button" id="draw-context-width" aria-label="Cambiar grosor">2 px</button>
-            <button type="button" id="draw-context-dash" aria-label="Cambiar trazo">━</button>
-            <button type="button" id="draw-context-template" aria-label="Plantillas">◇</button>
-            <button type="button" id="draw-context-settings" aria-label="Configurar dibujo">⋯</button>
-            <button type="button" id="draw-context-delete" aria-label="Quitar dibujo">×</button>
+            <button type="button" id="draw-context-grip" aria-label="Mover barra de edición" title="Arrastra para mover · Doble toque para fijar"><i class="grip-mark" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-template" title="Plantillas" aria-label="Plantillas" aria-haspopup="true"><i class="template-mark" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-color" title="Color y opacidad" aria-label="Color y opacidad" aria-haspopup="true"><i class="color-mark" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-width" aria-label="Cambiar grosor" aria-haspopup="true">2 px</button>
+            <button type="button" id="draw-context-dash" aria-label="Cambiar trazo" aria-haspopup="true"><i class="stroke-sample" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-delete" title="Eliminar dibujo" aria-label="Eliminar dibujo"><i class="delete-mark" aria-hidden="true"></i></button>
+            <button type="button" id="draw-context-more" title="Acciones del dibujo" aria-label="Acciones del dibujo" aria-haspopup="dialog">⋯</button>
           </nav>
           <nav id="favorite-tools" class="favorite-tools" aria-label="Favoritos del gráfico" hidden>
             <button type="button" id="favorite-grip" aria-label="Mover favoritos">⠿</button>
@@ -188,10 +180,57 @@
     <header><h2 id="object-tree-title">Object tree</h2><form method="dialog"><button aria-label="Close object tree">×</button></form></header>
     <div id="object-tree-list"></div>
   </dialog>
-  <div id="drawing-templates" class="tool-options" popover="auto">
+  <section id="drawing-colors" class="drawing-popover color-palette" popover="auto" aria-labelledby="drawing-colors-title">
+    <h3 id="drawing-colors-title">Color del dibujo</h3>
+    <div id="drawing-swatches" class="drawing-swatches" role="group" aria-label="Paleta de colores"></div>
+    <div class="custom-palette">
+      <div id="drawing-custom-swatches" class="custom-swatches" role="group" aria-label="Colores personalizados"></div>
+      <button id="add-drawing-color" class="add-swatch" type="button" aria-label="Añadir color personalizado" aria-expanded="false">+</button>
+    </div>
+    <form id="drawing-custom-color" class="custom-color-form" hidden>
+      <label for="drawing-hex">HEX</label>
+      <input id="drawing-hex" type="text" placeholder="#3D65CF" pattern="#?[0-9A-Fa-f]{6}" required maxlength="7" spellcheck="false" autocomplete="off">
+      <button type="submit">Añadir</button>
+    </form>
+    <label class="opacity-title" for="drawing-opacity">Opacidad</label>
+    <div class="opacity-controls">
+      <input id="drawing-opacity" type="range" min="0" max="100" step="1">
+      <label class="opacity-value"><input id="drawing-opacity-value" type="number" aria-label="Porcentaje de opacidad" min="0" max="100" step="1" required><span aria-hidden="true">%</span></label>
+    </div>
+  </section>
+  <div id="drawing-widths" class="drawing-popover stroke-options" popover="auto" role="group" aria-label="Grosor del trazo"></div>
+  <div id="drawing-dashes" class="drawing-popover stroke-options" popover="auto" role="group" aria-label="Estilo del trazo"></div>
+  <div id="drawing-templates" class="drawing-popover stroke-options" popover="auto">
     <button type="button" id="save-drawing-template">Guardar como plantilla de esta herramienta</button>
     <button type="button" id="apply-drawing-template">Aplicar plantilla guardada</button>
   </div>
+  <dialog id="drawing-more" class="drawing-sheet drawing-more" aria-labelledby="drawing-more-title">
+    <header>
+      <div><p class="drawing-more-label">Editar dibujo</p><h2 id="drawing-more-title"></h2></div>
+      <form method="dialog"><button aria-label="Cerrar acciones" autofocus>×</button></form>
+    </header>
+    <div class="drawing-more-content">
+      <div class="drawing-more-grid">
+        <button type="button" id="draw-more-templates"><span aria-hidden="true">▦</span> Plantillas</button>
+        <button type="button" id="draw-more-tree"><span aria-hidden="true">≡</span> Objetos</button>
+      </div>
+      <details class="drawing-more-order">
+        <summary><span aria-hidden="true">▱</span> Orden de capas</summary>
+        <div>
+          <button type="button" id="draw-more-front">Traer al frente</button>
+          <button type="button" id="draw-more-back">Enviar al fondo</button>
+        </div>
+      </details>
+      <div class="drawing-more-list">
+        <button type="button" id="draw-more-visibility"><span aria-hidden="true">◷</span> Visibilidad por intervalo</button>
+        <button type="button" id="draw-more-clone"><span aria-hidden="true">⧉</span> Duplicar</button>
+        <button type="button" id="draw-more-lock"><span aria-hidden="true">⊘</span><span id="draw-more-lock-label">Bloquear puntos</span></button>
+        <button type="button" id="draw-more-hide"><span aria-hidden="true">◌</span> Ocultar</button>
+        <button type="button" id="draw-context-settings"><span aria-hidden="true">⚙</span> Configuración del dibujo</button>
+        <button type="button" id="draw-more-delete" class="danger-action"><i class="delete-mark" aria-hidden="true"></i> Eliminar</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="drawing-library" class="drawing-sheet" aria-labelledby="drawing-library-title">
     <header><h2 id="drawing-library-title">Dibujos</h2><form method="dialog"><button aria-label="Cerrar dibujos">×</button></form></header>
     <input id="drawing-search" type="search" placeholder="Buscar herramientas" aria-label="Buscar dibujos">

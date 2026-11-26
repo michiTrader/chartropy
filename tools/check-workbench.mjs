@@ -57,17 +57,23 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await page(`globalThis.bodies=[];globalThis.originalRect=CanvasRenderingContext2D.prototype.fillRect;
     CanvasRenderingContext2D.prototype.fillRect=function(x,y,w,h){
-      if(this.canvas.id==='chart' && ['#b2c4db','#8b778e'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+      if(this.canvas.id==='chart' && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
         const r=this.canvas.getBoundingClientRect();bodies.push([r.x+x+w/2,r.y+y+h/2]);
       } return originalRect.call(this,x,y,w,h);
-    };document.querySelector('#zoom-in').click();`);
+    };document.querySelector('#chart').dispatchEvent(new KeyboardEvent('keydown',{key:'+'}));`);
   await wait('bodies.length>16');
   const [cx,cy]=await page('bodies[Math.floor(bodies.length*.6)]');
+  assert.equal(await page("document.querySelector('#zoom-in,#zoom-out,#latest')"),null);
+  assert.ok(await page("[...document.querySelectorAll('#tools-rail button')].every(button=>getComputedStyle(button).borderTopWidth==='0px')"));
   await click(cx,cy);await click(cx,cy);
   await wait("document.querySelector('#editor').open && document.querySelector('#editor-title').textContent==='Apariencia del gráfico'");
   await page(`{const menu=document.querySelector('#editor-fields select');menu.value='Porcelana';menu.dispatchEvent(new Event('change'))}`);
   assert.equal(await page("getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"),'#fdfdfd');
+  assert.equal(await page("document.documentElement.dataset.chartTone"),'light');
+  assert.match(await page("getComputedStyle(document.documentElement).getPropertyValue('--drawing-shadow')"),/#2c3e56/);
   await page(`{const menu=document.querySelector('#editor-fields select');menu.value='Grafito';menu.dispatchEvent(new Event('change'));document.querySelector('#editor').close();CanvasRenderingContext2D.prototype.fillRect=originalRect;}`);
+  assert.equal(await page("document.documentElement.dataset.chartTone"),'dark');
+  assert.match(await page("getComputedStyle(document.documentElement).getPropertyValue('--drawing-shadow')"),/#b8d0ff/);
   await change('drawing-tool','segment');
   await page("document.querySelector('#draw-zone').click()");
   await click(cx-75,cy+20);await click(cx+45,cy+42);
@@ -245,7 +251,56 @@ try {
   assert.match(await page("document.querySelector('#layer-toggles').textContent"),/ZigZag Path/);
   assert.equal(await page("Object.values(JSON.parse(localStorage.getItem('chartropy.drawings.v1')).recordings)[0].layers[0].anchors.length"),3);
   assert.ok(await page("!document.querySelector('#finish-edit').hidden"),'ZigZag conserva los puntos editables al terminar');
-  await page("document.querySelector('#draw-context-width').click();document.querySelector('#draw-context-settings').click()");
+  const press=async selector=>{
+    const [x,y]=await page(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return [b.left+b.width/2,b.top+b.height/2]})()`);
+    await touch('touchStart',x,y);await touch('touchEnd');
+  };
+  const drawing=expression=>page(`(()=>{const data=JSON.parse(localStorage.getItem('chartropy.drawings.v1'));
+    const layers=Object.values(data.recordings)[0].layers;return ${expression};})()`);
+  await press('#draw-context-color');
+  await wait("document.querySelector('#drawing-colors').matches(':popover-open')");
+  await press('#drawing-swatches [data-color="#648CF1"]');
+  assert.equal(await drawing('layers[0].color'),'#648CF1');
+  await press('#add-drawing-color');
+  await page("document.querySelector('#drawing-hex').value='#2040A0';document.querySelector('#drawing-custom-color').requestSubmit()");
+  assert.equal(await drawing('layers[0].color'),'#2040A0');
+  await page("{const input=document.querySelector('#drawing-opacity-value');input.value=57;input.dispatchEvent(new Event('change'))}");
+  assert.equal(await drawing('layers[0].opacity'),.57);
+  await paint();
+  const paletteShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'palette-390.png'),Buffer.from(paletteShot.data,'base64'));
+  await press('#draw-context-width');
+  await wait("document.querySelector('#drawing-widths').matches(':popover-open')");
+  await press('#drawing-widths button:nth-child(4)');
+  assert.equal(await drawing('layers[0].width'),3);
+  await press('#draw-context-dash');
+  await wait("document.querySelector('#drawing-dashes').matches(':popover-open')");
+  await press('#drawing-dashes button:nth-child(2)');
+  assert.equal(await drawing('layers[0].dash'),'dashed');
+  await press('#draw-context-more');
+  await wait("document.querySelector('#drawing-more').open");
+  await paint();
+  const actionsShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'draw-actions-390.png'),Buffer.from(actionsShot.data,'base64'));
+  await press('#draw-more-lock');
+  assert.equal(await drawing('layers[0].locked'),true);
+  await press('#draw-context-more');
+  await press('#draw-more-lock');
+  assert.equal(await drawing('layers[0].locked'),false);
+  await press('#draw-context-more');
+  await press('#draw-more-clone');
+  assert.equal(await drawing('layers.length'),2);
+  assert.match(await drawing('layers[1].name'),/copia$/);
+  await press('#draw-context-more');
+  await press('#draw-more-hide');
+  assert.equal(await drawing('layers[1].visible'),false);
+  await page("document.querySelector('#undo-zone').click();document.querySelector('#undo-zone').click()");
+  assert.equal(await drawing('layers.length'),1);
+  await page("document.querySelector('#layer-toggles .layer-row:last-child button').click()");
+  await page("document.querySelector('#drawing-inspector-fields button').click()");
+  await press('#draw-context-more');
+  await press('#draw-context-settings');
   assert.ok(await page("document.querySelector('#drawing-inspector').open"));
   await page("document.querySelector('[data-drawing-tab=visibility]').click()");
   assert.equal(await page("document.querySelectorAll('.time-rule').length"),8);
@@ -275,7 +330,7 @@ try {
     document.querySelector('#editor').addEventListener('click',()=>editorClicks++);
     const body=chartContext.fillRect, label=chartContext.fillText, lineTo=chartContext.lineTo;
     chartContext.fillRect=function(x,y,w,h){
-      if(['#b2c4db','#8b778e'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+      if(['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
         const r=this.canvas.getBoundingClientRect();mobileCandles.push([r.x+x+w/2,r.y+y+h/2]);
       }
       return body.call(this,x,y,w,h);
@@ -288,7 +343,7 @@ try {
       if(this.strokeStyle==='#7195dc' && x>this.canvas.clientWidth*.18 && x<this.canvas.clientWidth*.38) rsiSegments.push([x,y]);
       return lineTo.call(this,x,y);
     };
-    document.querySelector('#zoom-in').click();`);
+    document.querySelector('#chart').dispatchEvent(new KeyboardEvent('keydown',{key:'+'}));`);
   await wait('mobileCandles.length>12');
   const [mobileCandleX,mobileCandleY]=await page('mobileCandles[Math.floor(mobileCandles.length*.45)]');
   const tap=async(x,y)=>{await touch('touchStart',x,y);await touch('touchEnd');};

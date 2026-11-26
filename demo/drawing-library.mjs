@@ -4,6 +4,15 @@ import {positionToolbar} from '../src/toolbar-position.mjs';
 const byId=id=>document.getElementById(id);
 const key='chartropy.drawings.v1';
 const empty=settings=>settings ?? {};
+const colors=[
+  '#F8FAFC','#D9E0E8','#A8B4C4','#77869B','#536177','#39465A','#293445','#1B2431','#0E141E',
+  '#F7AEB5','#FFD6A1','#F3E794','#BCE3AC','#A7E4D5','#AFE3EF','#B5CAF8','#CEC0F3','#F0BCD8',
+  '#F1838E','#F7B45F','#E9D463','#98CE83','#77CEBA','#78CDDF','#8BA9F1','#AD94E4','#E69DBF',
+  '#E7586C','#F19A39','#DBB83F','#6CB564','#40B59F','#42B3CD','#648CF1','#8F74D4','#D67EAA',
+  '#CD3856','#D87922','#C1982B','#4C974C','#219884','#2A90AF','#4270DF','#7556BF','#BD548E',
+  '#A32645','#AC5819','#96741C','#35733A','#177365','#166A86','#3455AC','#573C94','#96386E',
+  '#761B34','#7D3E18','#6D5218','#254E2D','#105048','#134B61','#233B7D','#3D296F','#68254F'
+];
 function read() {
   try {return empty(JSON.parse(localStorage.getItem(key)));}
   catch {return {};}
@@ -204,7 +213,7 @@ export function drawingLibrary(chart,callbacks) {
     color.oninput=()=>{draft.color=color.value;};
     const width=input('number',draft.width,{min:.5,max:24,step:.5,required:true});
     width.oninput=()=>{draft.width=width.valueAsNumber;};
-    const opacity=input('range',draft.opacity,{min:.05,max:1,step:.05});
+    const opacity=input('range',draft.opacity,{min:0,max:1,step:.01});
     opacity.oninput=()=>{draft.opacity=opacity.valueAsNumber;};
     const fill=input('range',draft.fillOpacity,{min:0,max:1,step:.05});
     fill.oninput=()=>{draft.fillOpacity=fill.valueAsNumber;};
@@ -223,7 +232,7 @@ export function drawingLibrary(chart,callbacks) {
       label('Opacidad',opacity),label('Relleno',fill),label('Trazo',dash),label('Extremo inicial',start),label('Extremo final',end));
     if (['label','note','price-note','annotation-table','emoji','icon','sticker'].includes(current.manualTool))
       editorFields.append(label('Contenido',text));
-    editorFields.append(button('Mover puntos',()=>{editor.close();callbacks.select(current.id);}));
+    if (!current.locked) editorFields.append(button('Mover puntos',()=>{editor.close();callbacks.select(current.id);}));
   }
 
   function visibilityFields() {
@@ -271,7 +280,7 @@ export function drawingLibrary(chart,callbacks) {
     }
   }
 
-  function edit(id) {
+  function edit(id, initialTab='style') {
     const current=callbacks.all().find(layer=>layer.id===id);
     if (!current) return;
     editId=id;
@@ -279,7 +288,7 @@ export function drawingLibrary(chart,callbacks) {
       fillOpacity:current.fillOpacity ?? .16,dash:current.dash ?? 'solid',
       startCap:current.startCap ?? 'none',endCap:current.endCap ?? 'none',text:current.text ?? '',
       visibility:structuredClone(current.visibility ?? {}),anchors:structuredClone(current.anchors)};
-    tab='style';
+    tab=initialTab;
     renderInspector(current);
     byId('drawing-inspector-error').hidden=true;
     editor.showModal();
@@ -311,6 +320,13 @@ export function drawingLibrary(chart,callbacks) {
 
   const context=byId('selected-drawing');
   const grip=byId('draw-context-grip');
+  const more=byId('drawing-more');
+  const palette=byId('drawing-colors');
+  const paletteButton=byId('draw-context-color');
+  const widthMenu=byId('drawing-widths');
+  const dashMenu=byId('drawing-dashes');
+  const template=byId('drawing-templates');
+  const menus=[palette,widthMenu,dashMenu,template];
   const dock=byId('drawing-toolbar-dock');
   function dockContext(value) {
     dock.checked=value;
@@ -326,11 +342,17 @@ export function drawingLibrary(chart,callbacks) {
     selected=callbacks.all()?.find(layer=>layer.id===callbacks.drawing());
     context.hidden=!selected;
     byId('drawing-quick-actions').hidden=!selected;
-    if (!selected) return;
-    byId('draw-context-name').textContent=selected.name;
-    byId('draw-context-color').value=selected.color ?? '#93a9d0';
+    if (!selected) {
+      for (const menu of menus) menu.hidePopover();
+      if (more.open) more.close();
+      return;
+    }
+    context.setAttribute('aria-label','Editar '+selected.name);
+    paletteButton.style.setProperty('--drawing-color',selected.color ?? '#93a9d0');
+    paletteButton.style.setProperty('--drawing-opacity',selected.opacity ?? 1);
     byId('draw-context-width').textContent=(selected.width ?? 1.5)+' px';
-    byId('draw-context-dash').textContent={solid:'━',dotted:'···',dashed:'┅'}[selected.dash ?? 'solid'];
+    byId('draw-context-dash').firstElementChild.dataset.stroke=selected.dash ?? 'solid';
+    if (palette.matches(':popover-open')) syncPalette();
   }
 
   byId('open-drawing-library').onclick=()=>{search.value='';renderCatalog();catalog.showModal();};
@@ -363,32 +385,158 @@ export function drawingLibrary(chart,callbacks) {
     callbacks.update(editId,{...style,name:draft.name.trim() || 'Dibujo'});
     editor.close();
   };
-  byId('draw-context-color').onchange=event=>selected && callbacks.update(selected.id,{color:event.target.value});
-  byId('draw-context-width').onclick=()=>{
-    if (!selected) return;
-    const widths=[1,1.5,2,3,4,6];
-    const next=widths.find(width=>width>(selected.width ?? 1.5)) ?? widths[0];
-    callbacks.update(selected.id,{width:next});
+  function alignMenu(menu, anchor) {
+    const rect=anchor.getBoundingClientRect();
+    const {offsetHeight:height,offsetWidth:width}=menu;
+    const left=Math.min(rect.left,innerWidth-width-8);
+    const below=rect.bottom+8;
+    const top=below+height<=innerHeight-8 ? below : rect.top-height-8;
+    menu.style.left=Math.max(8,left)+'px';
+    menu.style.top=Math.max(8,top)+'px';
+  }
+
+  function openMenu(menu,anchor) {
+    menu.showPopover({source:anchor});
+    alignMenu(menu,anchor);
+  }
+
+  function bindMenu(menu,id,prepare) {
+    const anchor=byId(id);
+    anchor.setAttribute('aria-expanded','false');
+    anchor.setAttribute('aria-controls',menu.id);
+    anchor.onclick=()=>{
+      if (!selected) return;
+      if (menu.matches(':popover-open')) {menu.hidePopover();return;}
+      prepare?.();
+      openMenu(menu,anchor);
+    };
+    menu.addEventListener('toggle',event=>anchor.setAttribute('aria-expanded',String(event.newState==='open')));
+    window.addEventListener('resize',()=>{
+      if (menu.matches(':popover-open')) alignMenu(menu,anchor);
+    });
+  }
+
+  function strokeOptions(menu, key, options, fallback) {
+    const current=selected[key] ?? fallback;
+    menu.replaceChildren(...options.map(([value,name])=>{
+      const row=button('',()=>{
+        callbacks.update(selected.id,{[key]:value});
+        menu.hidePopover();
+      });
+      const sample=document.createElement('i');
+      sample.className='stroke-sample';
+      sample.setAttribute('aria-hidden','true');
+      if (key==='width') sample.style.setProperty('--stroke-weight',value+'px');
+      else sample.dataset.stroke=value;
+      row.setAttribute('aria-pressed',String(value===current));
+      row.append(sample,name);
+      return row;
+    }));
+  }
+
+  bindMenu(widthMenu,'draw-context-width',()=>{
+    const widths=[...new Set([1,1.5,2,3,4,6,selected.width ?? 1.5])].sort((a,b)=>a-b);
+    strokeOptions(widthMenu,'width',widths.map(value=>[value,value+' px']),1.5);
+  });
+  bindMenu(dashMenu,'draw-context-dash',()=>strokeOptions(dashMenu,'dash',lineOptions,'solid'));
+  const swatches=byId('drawing-swatches');
+  const custom=byId('drawing-custom-swatches');
+  const customForm=byId('drawing-custom-color');
+  const addColor=byId('add-drawing-color');
+  const opacity=byId('drawing-opacity');
+  const percent=byId('drawing-opacity-value');
+  const hex=byId('drawing-hex');
+
+  function swatch(color) {
+    const cell=button('',()=>callbacks.update(selected.id,{color}));
+    cell.className='drawing-swatch';
+    cell.dataset.color=color;
+    cell.setAttribute('aria-label',color);
+    cell.title=color;
+    cell.style.setProperty('--swatch',color);
+    return cell;
+  }
+
+  swatches.append(...colors.map(swatch));
+  function renderCustom() {
+    const recent=Array.isArray(saved.colors) ? saved.colors.filter(color=>/^#[0-9a-f]{6}$/i.test(color)).slice(0,6) : [];
+    custom.replaceChildren(...recent.map(swatch));
+  }
+
+  function showOpacity(value) {
+    opacity.value=percent.value=value;
+  }
+
+  function syncPalette() {
+    const color=(selected.color ?? '#93a9d0').toUpperCase();
+    palette.style.setProperty('--drawing-color',color);
+    showOpacity(Math.round((selected.opacity ?? 1)*100));
+    for (const cell of palette.querySelectorAll('[data-color]'))
+      cell.setAttribute('aria-pressed',String(cell.dataset.color===color));
+  }
+
+  bindMenu(palette,'draw-context-color',()=>{
+    customForm.hidden=true;
+    addColor.setAttribute('aria-expanded','false');
+    renderCustom();
+    syncPalette();
+  });
+  addColor.onclick=()=>{
+    customForm.hidden=!customForm.hidden;
+    addColor.setAttribute('aria-expanded',String(!customForm.hidden));
+    alignMenu(palette,paletteButton);
+    if (!customForm.hidden) hex.focus({preventScroll:true});
   };
-  byId('draw-context-dash').onclick=()=>{
-    if (!selected) return;
-    const order=lineOptions.map(([mode])=>mode);
-    callbacks.update(selected.id,{dash:order[(order.indexOf(selected.dash ?? 'solid')+1)%order.length]});
+  customForm.onsubmit=event=>{
+    event.preventDefault();
+    if (!selected || !hex.reportValidity()) return;
+    const color='#'+hex.value.replace(/^#/,'').toUpperCase();
+    const previous=Array.isArray(saved.colors) ? saved.colors : [];
+    saved.colors=[color,...previous.filter(entry=>entry!==color)].slice(0,6);
+    store(saved);
+    renderCustom();
+    callbacks.update(selected.id,{color});
+    customForm.reset();
+    addColor.click();
+    addColor.focus({preventScroll:true});
   };
-  byId('draw-context-settings').onclick=()=>selected && edit(selected.id);
-  byId('draw-context-delete').onclick=()=>{
+  opacity.oninput=()=>showOpacity(opacity.value);
+  function applyOpacity() {
+    if (selected && this.checkValidity()) callbacks.update(selected.id,{opacity:this.valueAsNumber/100});
+    else if (selected) showOpacity(Math.round((selected.opacity ?? 1)*100));
+  }
+  opacity.onchange=percent.onchange=applyOpacity;
+
+  function removeSelected() {
     const drawing=selected;
-    if(drawing) confirmRemove(drawing.name,()=>callbacks.remove(drawing.id));
-  };
-  const template=byId('drawing-templates');
-  byId('draw-context-template').onclick=()=>{
+    if (drawing) confirmRemove(drawing.name,()=>callbacks.remove(drawing.id));
+  }
+  byId('draw-context-delete').onclick=removeSelected;
+  bindMenu(template,'draw-context-template');
+  byId('draw-context-more').onclick=()=>{
     if (!selected) return;
-    if (template.matches(':popover-open')) {template.hidePopover();return;}
-    template.showPopover();
-    const rect=byId('draw-context-template').getBoundingClientRect();
-    template.style.top=Math.max(4,rect.bottom+6+template.offsetHeight<=innerHeight ? rect.bottom+6 : rect.top-template.offsetHeight-6)+'px';
-    template.style.left=Math.max(4,Math.min(rect.left,innerWidth-template.offsetWidth-4))+'px';
+    byId('drawing-more-title').textContent=selected.name;
+    byId('draw-more-lock-label').textContent=selected.locked ? 'Desbloquear puntos' : 'Bloquear puntos';
+    more.querySelector('details').open=false;
+    more.showModal();
   };
+  function drawAction(id,action) {
+    byId(id).onclick=()=>{
+      const drawing=selected;
+      more.close();
+      if (drawing) action(drawing);
+    };
+  }
+  drawAction('draw-more-templates',()=>openMenu(template,byId('draw-context-template')));
+  drawAction('draw-more-tree',callbacks.openObjects);
+  drawAction('draw-more-front',()=>callbacks.order(true));
+  drawAction('draw-more-back',()=>callbacks.order(false));
+  drawAction('draw-more-visibility',drawing=>edit(drawing.id,'visibility'));
+  drawAction('draw-more-clone',drawing=>callbacks.clone(drawing.id));
+  drawAction('draw-more-lock',drawing=>callbacks.update(drawing.id,{locked:!drawing.locked}));
+  drawAction('draw-more-hide',callbacks.hide);
+  drawAction('draw-context-settings',drawing=>edit(drawing.id));
+  drawAction('draw-more-delete',removeSelected);
   const named=byId('drawing-template-dialog');
   const templateFields=byId('drawing-template-fields');
   function editTemplates(saving) {
