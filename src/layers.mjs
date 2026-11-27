@@ -32,7 +32,8 @@ function indexLayers(layers, ids, indices) {
     const {id, name, kind, panel = 'main', items, baseline = 0, opacity = 1, placement = 'overlay'} = layer;
     if (!isText(id) || !isText(name) || layerIds.has(id) || !ids.has(panel) || !kinds.has(kind) || !Array.isArray(items) ||
         !isPrice(baseline) || !isPrice(opacity) || opacity < 0 || opacity > 1 ||
-        (layer.color !== undefined && !color(layer.color)) || !['overlay', 'below', 'floating'].includes(placement)) {
+        [layer.color,layer.strokeColor,layer.fillColor].some(value=>value!==undefined && !color(value)) ||
+        !['overlay', 'below', 'floating'].includes(placement)) {
       throw new Error(`Capa inválida: ${id ?? '?'}.`);
     }
     layerIds.add(id);

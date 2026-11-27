@@ -3,6 +3,7 @@ import test from 'node:test';
 import {readRecording} from '../src/recording.mjs';
 import {drawingFigure,drawingVisible} from '../src/drawings.mjs';
 import {figurePaths} from '../src/figure-renderer.mjs';
+import {drawLayer} from '../src/layer-renderer.mjs';
 import {visibleLayers} from '../src/layers.mjs';
 import {footprintProfile,volumeProfile,volumeSeries} from '../src/drawing-data.mjs';
 
@@ -28,6 +29,20 @@ test('la visibilidad respeta el rango y la unidad de cada temporalidad',()=>{
   assert.equal(drawingVisible(rules,'M30'),false);
   assert.equal(drawingVisible(rules,'H1'),false);
   assert.equal(drawingVisible(rules,'D1'),true);
+});
+
+test('el trazo de una figura conserva su propio color y opacidad',()=>{
+  const anchors=[{time:1,value:2},{time:2,value:6},{time:3,value:3}];
+  const triangle={id:'triangle',name:'Triangle',manualTool:'triangle',...drawingFigure('triangle',anchors,3)};
+  const rect={id:'rect',name:'Rectangle',kind:'rect',manualTool:'rect',items:[{...anchors[0],to:3,toValue:6,availableAt:3}]};
+  const style={color:'#202B3C',strokeColor:'#2040A0',fillColor:'#F19A39',opacity:.8,fillOpacity:.25};
+  const recording=readRecording({...sample,layers:[{...triangle,...style},{...rect,...style}]});
+  const paints=[];
+  const ctx={save(){},restore(){},setLineDash(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},
+    fill(){paints.push([this.fillStyle,this.globalAlpha]);},stroke(){paints.push([this.strokeStyle,this.globalAlpha]);},
+    fillRect(){this.fill();},strokeRect(){this.stroke();}};
+  for (const layer of visibleLayers(recording,0,3,3)) drawLayer(ctx,layer,geometry);
+  assert.deepEqual(paints,[['#F19A39',.2],['#2040A0',.8],['#F19A39',.2],['#2040A0',.8]]);
 });
 
 test('el volumen se conserva en el perfil y el VWAP expone únicamente datos del intervalo',()=>{

@@ -5,13 +5,14 @@ import {chartWidgets} from './widgets.mjs';
 import {simulatedFeed} from './feed.mjs';
 
 import {catalogNames, catalogRecording, stressRecording} from './catalog.mjs';
-import {chartEditor,palettes} from './editor.mjs';
+import {chartEditor} from './editor.mjs';
 import {studyValues} from '../src/studies.mjs';
 import {connectLive} from '../src/live.mjs';
 import {footprintRows} from '../src/footprint.mjs';
 import {drawingTools} from './drawing-tools.mjs';
 import {drawingCatalog,drawingById,drawingFigure,dataTools} from '../src/drawings.mjs';
 import {drawingLibrary} from './drawing-library.mjs';
+import {movePositionHandle,positionAnchors,positionEntryWidth,positionTools} from '../src/position-drawing.mjs';
 
 const element = id => document.getElementById(id);
 const controls = Object.fromEntries(['chart', 'source', 'instrument', 'recording', 'error', 'navigation',
@@ -89,8 +90,20 @@ new ResizeObserver(()=>{
   chart.schedule();
 }).observe(axisButtons);
 
+const drawingToolbar=element('selected-drawing');
+chart.positionLabelObstacles=()=>{
+  if (!chart.editHandles?.position || drawingToolbar.dataset.placement==='above' || drawingToolbar.hidden) return [];
+  const canvas=chart.canvas.getBoundingClientRect();
+  const toolbar=drawingToolbar.getBoundingClientRect();
+  return [{left:toolbar.left-canvas.left,right:toolbar.right-canvas.left,
+    top:toolbar.top-canvas.top,bottom:toolbar.bottom-canvas.top}];
+};
+new MutationObserver(()=>{if (chart.editHandles?.position) chart.schedule();})
+  .observe(drawingToolbar,{attributes:true,attributeFilter:['style','data-placement']});
+
 const toolsRail = drawingTools(chart, {
   cancel:()=>setDrawing(false),
+  openFavorites:()=>library.openCatalog('Favoritos'),
   choose(tool) {
     if (state.mode==='feed') return;
     if (state.lockDrawings) {setDrawing(false,'Desbloquea los dibujos para añadir una figura.');return;}
@@ -120,6 +133,20 @@ const library = drawingLibrary(chart,{
   choose:tool=>toolsRail.choose(tool),
   favorites:(items,visible)=>toolsRail.setFavorites(items,visible),
   update:updateDrawing,
+  preview(id,draft) {
+    const layer=state.zones.find(drawing=>drawing.id===id);
+    chart.draftDrawing=null;
+    if (layer && draft) {
+      const {anchors,coordinatesChanged,lastEntry,...style}=draft;
+      const geometryChanged=coordinatesChanged || style.text!==layer.text;
+      const valid=anchors.every(anchor=>Number.isFinite(anchor.time) && Number.isFinite(anchor.value) && Number.isFinite(anchor.xOffset ?? 0));
+      if (Number.isFinite(style.width) && (!geometryChanged || valid)) {
+        const next={...layer,...style};
+        chart.draftDrawing=geometryChanged ? drawingPreview(layer.manualTool,anchors,style.text,next) : {id,...style};
+      }
+    }
+    chart.schedule();
+  },
   remove:removeDrawing,
   select:editDrawing,
   clone:cloneDrawing,
@@ -148,14 +175,22 @@ const openEditor = chartEditor(chart, {
   setDrawingSurface:library.setSurface,
   syncCursor:()=>toolsRail.syncCursor(),
   presetValue: () => state.preset,
+  beginStudyEdit() {
+    const {base,original,preset}=state;
+    return ()=>{
+      if (state.original!==original || base===state.base) return;
+      state.preset=preset;
+      refreshStudies(base);
+    };
+  },
   canCompute: () => state.catalogCase && document.querySelector('meta[name="chartropy-compute"]'),
-  async compute(inputs) {
+  async compute(inputs,signal) {
     const base = state.base;
     const response = await fetch('/api/study',{method:'POST',headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name:base.symbol,inputs})});
+      body: JSON.stringify({name:base.symbol,inputs}),signal});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
-    if (base !== state.base) return;
+    if (base !== state.base || signal.aborted) return;
     const fields = Object.fromEntries(Object.entries(base.inputs).map(([k,f])=>[k,{...f,value:inputs[k]}]));
     const additions=base.layers.filter(layer=>layer.id.startsWith('added-'));
     refreshStudies({...base,layers:[...result.layers,...additions],inputs:fields});
@@ -194,6 +229,7 @@ function updateDrawing(id,patch) {
   if (!layer) return;
   rememberDrawings();
   Object.assign(layer,patch);
+  if (layer.kind==='label' && !layer.text?.trim()) layer.text='Nota';
   if ('anchors' in patch && layer.manualTool==='horizontal-segment')
     layer.anchors=layer.anchors.map(anchor=>({...anchor,value:layer.anchors[0].value}));
   if ('text' in patch || 'anchors' in patch)
@@ -210,7 +246,9 @@ function editDrawing(id) {
     setDrawing(false,message);
     state.activeDrawing=id;
     library.context();
-    const anchors = layer.anchors.map(p=>({...p}));
+    const position=positionTools.has(layer.manualTool);
+    const anchors = (position ? positionAnchors(layer.anchors,layer.manualTool) : layer.anchors).map(p=>({...p}));
+    const editPoint=(key,anchor)=>moveAnchors(layer.manualTool,anchors,key,anchor);
     function preview(points) {
       return drawingPreview(layer.manualTool,points,layer.text,{...layer,...chart.layerStyles.get(id)});
     }
@@ -223,29 +261,35 @@ function editDrawing(id) {
       showDrawings();
     }
     chart.editHandles={
-      id,anchors,locked:layer.locked,
-      preview:(key,anchor)=>preview(moveAnchors(layer.manualTool,anchors,key,anchor)),
-      move:(key,anchor)=>move(moveAnchors(layer.manualTool,anchors,key,anchor)),
-      translate:(bars,pixels,pane)=>translateDrawing(anchors,bars,pixels,pane),
+      id,anchors,locked:layer.locked,position,editPoint,
+      preview:(key,anchor)=>preview(editPoint(key,anchor)),
+      move:(key,anchor)=>move(editPoint(key,anchor)),
+      translate:(bars,pixels,pane)=>translateDrawing(anchors,bars,pixels,pane,position),
       previewAll:preview,moveAll:move
     };
     element('finish-edit').hidden=false;
     chart.schedule();
 }
 
-function translateDrawing(anchors,bars,pixels,pane) {
-  const coordinates=anchors.map(point=>chart.indexForTime(point.time)+(point.xOffset ?? 0));
+const drawingCoordinate=point=>chart.indexForTime(point.time)+(point.xOffset ?? 0);
+const drawingTick=()=>10**(-state.recording.priceDigits);
+
+function translateDrawing(anchors,bars,pixels,pane,position) {
+  const coordinates=anchors.map(drawingCoordinate);
   const first=Math.min(...coordinates), last=Math.max(...coordinates);
   const boundary=chart.count-.51;
-  const shift=Math.min(Math.max(0,boundary-last),Math.max(Math.min(0,-.49-first),bars));
+  const shift=Math.min(Math.max(0,boundary-(position ? first : last)),Math.max(Math.min(0,-.49-first),bars));
+  const valueShift=pane.fromY(pane.y(anchors[0].value)+pixels)-anchors[0].value;
   return anchors.map((point,i)=>{
     const coordinate=coordinates[i]+shift;
     const index=Math.min(chart.count-1,Math.max(0,Math.round(coordinate)));
-    return {time:chart.recording.times[index],value:pane.fromY(pane.y(point.value)+pixels),xOffset:coordinate-index};
+    const value=position ? point.value+valueShift : pane.fromY(pane.y(point.value)+pixels);
+    return {time:chart.recording.times[index],value,xOffset:coordinate-index};
   });
 }
 
 function moveAnchors(tool, anchors, key, anchor) {
+  if (positionTools.has(tool)) return movePositionHandle(anchors,tool,key,anchor,drawingTick(),drawingCoordinate);
   const points=anchors.map((point,i)=>i===key ? anchor : point);
   return tool==='horizontal-segment' ? points.map(point=>({...point,value:points[0].value})) : points;
 }
@@ -294,8 +338,7 @@ function showDrawings() {
   state.recording = zones.length ? readRecording({...base,version:2,panels:base.panels.slice(1),layers:[...base.layers,...zones]}) : base;
   chart.setRecording(state.recording, cursor + 1, {preserveView: true});
   for (const drawing of zones) chart.setLayerVisible(drawing.id,drawing.visible!==false);
-  element('undo-zone').hidden=!state.undoDrawings.length || state.mode==='feed';
-  element('redo-zone').hidden=!state.redoDrawings.length || state.mode==='feed';
+  syncDrawingHistory();
   library.save();
   library.context();
   renderToggles();
@@ -341,18 +384,24 @@ function addDrawingPoint(anchor) {
 
 function commitDrawing() {
   const tool = element('drawing-tool').value;
-  const anchors = state.drawing;
+  const anchors = expandPosition(tool,state.drawing);
   const text=tool==='image' ? state.drawingImage : element('drawing-text').value.trim() || 'Nota';
   const shape = drawingGeometry(tool,anchors,state.recording.times[state.cursor],text);
   const name = element('drawing-tool').selectedOptions[0].textContent;
   const id=nextDrawingId();
+  const position=positionTools.has(tool);
+  const preset=library.template(tool);
   rememberDrawings();
   state.zones.push({...shape,id,anchors,text,manualTool:tool,name:name+' '+state.drawingSerial,
-    color:chart.colors.ink,autoscale:false,opacity:shape.kind==='rect'?.25:1,...library.template(tool)});
+    color:position ? chart.colors.muted : chart.colors.ink,width:position ? positionEntryWidth : undefined,
+    autoscale:false,opacity:1,fillOpacity:shape.kind==='rect' && preset.opacity===undefined ? .25 : undefined,...preset});
   setDrawing(false);
   showDrawings();
   if (state.keepDrawing) startDrawing();
-  else editDrawing(id);
+  else {
+    editDrawing(id);
+    chart.flashObject(id);
+  }
 }
 
 function nextDrawingId() {
@@ -380,6 +429,22 @@ function cloneDrawing(id) {
 
 const basicDrawings=new Set(['segment','ray','info-line','extended','trend-angle','horizontal','horizontal-ray',
   'horizontal-left','horizontal-segment','vertical','crossline','rect','arrowline','fib','label']);
+function expandPosition(tool,anchors) {
+  if (!positionTools.has(tool) || anchors.length!==1) return anchors;
+  const digits=state.recording.priceDigits;
+  const round=value=>Number(value.toFixed(digits));
+  const entry={...anchors[0],value:round(anchors[0].value)};
+  const side=tool==='long' ? 1 : -1;
+  const tick=drawingTick();
+  const {low,high}=chart.priceArea;
+  const distance=Math.max(tick,Math.round((high-low)*.12/tick)*tick);
+  const coordinate=drawingCoordinate(entry)+Math.max(3,Math.min(16,Math.round(chart.span/5)));
+  const index=Math.min(chart.count-1,Math.round(coordinate));
+  return [entry,{...entry,value:round(entry.value+side*distance)},
+    {...entry,value:round(entry.value-side*distance)},
+    {time:state.recording.times[index],value:entry.value,xOffset:coordinate-index}];
+}
+
 function drawingGeometry(tool, anchors, known, text) {
   if (tool==='zigzag-path') {
     return {kind:'segment',items:anchors.slice(1).flatMap((point,index)=>
@@ -422,14 +487,17 @@ function drawingGeometry(tool, anchors, known, text) {
 
 function drawingPreview(tool, anchors, text, style = {color:'#a8bdde', width:1.6}) {
   const time = state.recording.times[state.cursor];
-  const draft = drawingGeometry(tool,anchors,time,text || 'Nota');
+  const draft = drawingGeometry(tool,expandPosition(tool,anchors),time,text || 'Nota');
   const items = draft.items.map(item=>{
     const index=chart.indexForTime(item.time);
     const endIndex=chart.indexForTime(item.to);
     const vertices=item.vertices?.map(vertex=>({...vertex,index:chart.indexForTime(vertex.time)}));
-    return {...item,index,endIndex,vertices};
+    return {...item,index,endIndex,vertices,known:chart.indexForTime(item.availableAt)};
   });
-  return {...style,...draft,items,opacity:tool==='rect'?.24:.9};
+  const preview={...style,...draft,items,manualTool:tool,opacity:style.opacity ?? .9};
+  if (tool==='rect' && !style.id) preview.fillOpacity=.25;
+  if (positionTools.has(tool) && !style.id) Object.assign(preview,{preview:true,width:positionEntryWidth});
+  return preview;
 }
 
 function compactPrices({open, high, low, close}) {
@@ -628,8 +696,7 @@ function setMode(mode) {
   if (state.zones.length) showDrawings();
   setDrawing(false);
   element('draw-zone').disabled = mode === 'feed';
-  element('undo-zone').hidden=mode==='feed' || !state.undoDrawings.length;
-  element('redo-zone').hidden=mode==='feed' || !state.redoDrawings.length;
+  syncDrawingHistory();
   buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
   controls.transport.hidden = mode === 'history';
   controls.cursor.closest('label').hidden = mode === 'feed';
@@ -655,6 +722,8 @@ function syncPivotWarning() {
 }
 
 function load(recording, source) {
+  openEditor.cancel();
+  library.cancelEditor();
   element('launch').hidden = true;
   element('demo').hidden = false;
   state.recording = recording;
@@ -669,7 +738,7 @@ function load(recording, source) {
   element('benchmark').hidden = !['Carga combinada','Carga máxima'].includes(recording.symbol);
   element('bench-result').textContent = '';
   const key = element('orderflow-key');
-  key.textContent = recording.layers.some(l=>l.kind==='footprint') ? 'Bid a la izquierda · Ask a la derecha · contorno en el POC. Selecciona una vela para leer todos sus niveles.' : recording.layers.some(l=>l.kind==='heatmap') ? 'Liquidez L2 · Cada franja sigue un nivel de precio. La intensidad indica el volumen en espera.' : '';
+  key.textContent = recording.layers.some(l=>l.kind==='footprint') ? 'Bid a la izquierda · Ask a la derecha · bloque destacado en el POC.' : recording.layers.some(l=>l.kind==='heatmap') ? 'Liquidez L2 · Cada franja sigue un nivel de precio. La intensidad indica el volumen en espera.' : '';
   key.hidden = !key.textContent;
   state.hasFootprints=recording.layers.some(layer=>layer.kind==='footprint' && layer.items.length);
   state.hasVolume=recording.candles.some(bar=>Number.isFinite(bar.volume) && bar.volume>0);
@@ -719,7 +788,7 @@ function load(recording, source) {
     floating: element('floating-widgets')}, recording, action => {
     if (action === 'latest') chart.setOffset(chart.maxOffset);
     if (action === 'play') state.timer ? pause() : play();
-  },id=>!chart.hiddenLayers.has(id) && chart.drawingVisibility.widgets!==false);
+  },id=>!chart.hiddenLayers.has(id) && chart.drawingVisibility.widgets!==false,()=>chart.selectionEffects.options);
   for (const layer of recording.layers) chart.setLayerVisible(layer.id, layer.visible !== false);
   renderToggles();
   setMode('replay');
@@ -761,9 +830,23 @@ function renderToggles(toggles=element('layer-toggles')) {
       row.dataset.objectId=layer.id;
       row.dataset.visible=String(visible);
       row.dataset.selected=String(drawing?.id===state.activeDrawing);
-      const title=document.createElement('span');
+      const title=document.createElement(widget ? 'span' : 'button');
       title.className='object-name';
       title.textContent=name;
+      if (!widget) {
+        title.type='button';
+        title.disabled=!visible;
+        title.onclick=()=>{
+          element('object-tree').close();
+          if (drawing) {
+            editDrawing(drawing.id);
+            chart.flashObject(drawing.id,layer.panel);
+          } else {
+            setDrawing(false);
+            chart.setSelectedObject({id:layer.id,pane:layer.panel});
+          }
+        };
+      }
       row.append(title);
       if (drawing) row.append(treeButton('lock-mark',drawing.locked ? 'Desbloquear' : 'Bloquear',drawing.locked,
         ()=>updateDrawing(drawing.id,{locked:!drawing.locked})));
@@ -1012,11 +1095,16 @@ function startDrawing() {
   const limit=drawingById.get(tool)?.points ?? 1;
   const instruction=pathTool() ? 'Arrastra la cruz, toca para marcar y da doble toque para terminar.'
     : ['brush','highlighter'].includes(tool) ? 'Arrastra sobre el gráfico para trazar.'
+    : positionTools.has(tool) ? 'Marca la entrada. Luego arrastra TP, SL o el extremo derecho.'
     : 'Marca '+limit+(limit===1?' punto.':' puntos. En móvil, arrastra la cruz y toca para confirmar.');
   setDrawing(true,instruction);
   controls.chart.focus({preventScroll:true});
 }
 element('draw-zone').addEventListener('click',()=>{if (state.drawing) setDrawing(false);else startDrawing();});
+function syncDrawingHistory() {
+  element('undo-zone').disabled=state.mode==='feed' || !state.undoDrawings.length;
+  element('redo-zone').disabled=state.mode==='feed' || !state.redoDrawings.length;
+}
 function restoreDrawingHistory(from,to) {
   if (!from.length || state.mode==='feed') return;
   setDrawing(false);
@@ -1031,6 +1119,7 @@ element('finish-edit').onclick=()=>{
   else setDrawing(false);
 };
 document.addEventListener('keydown', event=>{
+  if (event.defaultPrevented || document.querySelector('#editor[open],#drawing-inspector[open]')) return;
   if (event.key==='Escape') {
     if (state.drawing || chart.editHandles) setDrawing(false);
     chart.clearTouchCursor();
@@ -1057,9 +1146,23 @@ element('chart-style').addEventListener('change', event => {
   const label = event.target.selectedOptions[0].textContent;
   controls.chart.setAttribute('aria-label', `${label}. Usa las flechas para mover la vista y más o menos para cambiar el zoom.`);
 });
+const narrowChart=matchMedia('(max-width: 730px)');
+const rightMarginField=document.querySelector('[data-margin=right]');
+const wideRightMargin=rightMarginField.valueAsNumber;
+function syncChartEdges() {
+  chart.edgeToEdge=narrowChart.matches;
+  if (!rightMarginField.dataset.edited) {
+    rightMarginField.value=narrowChart.matches ? 0 : wideRightMargin;
+    chart.setMargins({right:rightMarginField.valueAsNumber});
+  } else if (chart.recording) chart.setOffset(chart.followEnd ? chart.maxOffset : chart.offset);
+}
+narrowChart.addEventListener('change',syncChartEdges);
+syncChartEdges();
 for (const field of document.querySelectorAll('[data-margin]')) {
   field.addEventListener('input', () => {
-    if (field.validity.valid) chart.setMargins({[field.dataset.margin]: field.valueAsNumber});
+    if (!field.validity.valid) return;
+    if (field===rightMarginField) field.dataset.edited='true';
+    chart.setMargins({[field.dataset.margin]: field.valueAsNumber});
   });
 }
 element('return-latest').onclick=()=>chart.setOffset(chart.maxOffset);
@@ -1103,15 +1206,52 @@ controls.recording.addEventListener('change', async () => {
   }
 });
 
-element('snapshot-chart').onclick=()=>chart.canvas.toBlob(blob=>{
-  if (!blob) return;
-  const url=URL.createObjectURL(blob);
-  const link=document.createElement('a');
-  link.href=url;
-  link.download=(state.recording.symbol.replace(/[^\w.-]+/g,'-') || 'ChartTropy')+'.png';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-},'image/png');
+const snapshotDialog=element('snapshot-dialog');
+const snapshotPreview=element('snapshot-preview');
+const snapshotStatus=element('snapshot-status');
+const snapshotDownload=element('snapshot-download');
+const snapshotOpen=element('snapshot-open');
+const snapshotShare=element('snapshot-share');
+let snapshotUrl, snapshotRequest=0;
+snapshotDialog.onclose=()=>{snapshotRequest++;};
+element('snapshot-chart').onclick=()=>{
+  const requestId=++snapshotRequest;
+  const filename=(state.recording.symbol.replace(/[^\w.-]+/g,'-') || 'ChartTropy')+'.png';
+  snapshotPreview.hidden=snapshotDownload.hidden=snapshotOpen.hidden=snapshotShare.hidden=true;
+  snapshotStatus.textContent='Preparando la captura…';
+  if (!snapshotDialog.open) snapshotDialog.showModal();
+  const showError=()=>{snapshotStatus.textContent='No se pudo generar la captura del gráfico.';};
+  try {
+    const capture=document.createElement('canvas');
+    capture.width=chart.canvas.width;
+    capture.height=chart.canvas.height;
+    const ctx=capture.getContext('2d',{alpha:false});
+    ctx.fillStyle=chart.colors.paper;
+    ctx.fillRect(0,0,capture.width,capture.height);
+    ctx.drawImage(chart.canvas,0,0);
+    capture.toBlob(blob=>{
+      if (requestId!==snapshotRequest || !snapshotDialog.open) return;
+      if (!blob) {showError();return;}
+      if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
+      snapshotUrl=URL.createObjectURL(blob);
+      snapshotPreview.src=snapshotDownload.href=snapshotOpen.href=snapshotUrl;
+      snapshotDownload.download=filename;
+      snapshotPreview.hidden=snapshotOpen.hidden=false;
+      snapshotDownload.hidden=!window.isSecureContext;
+      const files=[new File([blob],filename,{type:'image/png'})];
+      const share=window.isSecureContext && typeof navigator.share==='function' && navigator.canShare?.({files});
+      snapshotShare.hidden=!share;
+      snapshotShare.onclick=async()=>{
+        try {await navigator.share({files});}
+        catch (error) {
+          if (error.name!=='AbortError') snapshotStatus.textContent='No se pudo compartir. Usa Guardar PNG.';
+        }
+      };
+      snapshotStatus.textContent=window.isSecureContext ? '' :
+        'Puedes abrir la imagen o mantenerla presionada. Para descargar directamente, abre ChartTropy por HTTPS.';
+    },'image/png');
+  } catch {showError();}
+};
 
 function paperTicket(url) {
   const ticket=element('paper-ticket');
@@ -1188,12 +1328,11 @@ function hostView(host) {
   document.body.dataset.chartHost=host.stream ? 'live' : 'history';
   if (options.analysis) document.body.dataset.chartAnalysis='true';
   document.title=options.title ?? 'TradeTropy';
-  if (options.capture) document.body.dataset.chartCapture='true';
-  const palette=options.theme==='dark' ? palettes.Grafito : palettes.Porcelana;
-  for (const [key,value] of Object.entries(palette)) document.documentElement.style.setProperty('--'+key,value);
-  document.documentElement.style.colorScheme=options.theme==='dark' ? 'dark' : 'light';
-  document.documentElement.dataset.chartTone=options.theme==='dark' ? 'dark' : 'light';
-  chart.refreshTheme();
+  if (options.capture) {
+    document.body.dataset.chartCapture='true';
+    chart.opaqueCanvasFrame=true;
+  }
+  if (options.theme) openEditor.setPalette(options.theme==='dark' ? 'Grafito' : 'Porcelana');
   chart.canvas.style.height='clamp(300px,'+(options.height ?? 470)+'px,85dvh)';
   element('demo').style.maxWidth=(options.width ?? 1200)+'px';
   for (const name of ['header','footer']) {

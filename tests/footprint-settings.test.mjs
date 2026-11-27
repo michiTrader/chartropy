@@ -13,7 +13,17 @@ test('agrupar niveles del footprint conserva ambos lados y calcula el POC agrupa
   assert.deepEqual(grouped.levels,[{price:100.125,bid:8,ask:10}]);
   assert.equal(grouped.step,.5);
   assert.equal(grouped.total,29);
+  assert.deepEqual([grouped.bidTotal,grouped.askTotal],[13,16]);
   assert.equal(grouped.poc,100.125);
+});
+
+test('los desequilibrios comparan el lado contrario en el nivel contiguo',()=>{
+  const bar={tickSize:.25,levels:[{price:100,bid:20,ask:2},{price:100.25,bid:2,ask:80},
+    {price:100.75,bid:1,ask:70}]};
+  const data=footprintRows(bar);
+  assert.deepEqual(data.imbalances.get(100.25),{bid:false,ask:true});
+  assert.equal(data.imbalances.has(100.75),false);
+  assert.equal(footprintRows(bar,{imbalancePercent:500}).imbalances.has(100.25),false);
 });
 
 test('el desplazamiento retrospectivo de SMA conserva la confirmación en replay',()=>{

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -51,13 +51,17 @@ try {
   await send('Page.navigate',{url:process.argv[3] || pathToFileURL(resolve('dist/ChartTropy.html')).href});
   await wait("document.querySelector('#catalog')?.options.length===97");
   const change=(id,value)=>page(`(() => {const e=document.getElementById(${JSON.stringify(id)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change'));})()`);
-  const pointer=async(type,x,y,pressed=false)=>send('Input.dispatchMouseEvent',{
-    type,x,y,button:type==='mouseMoved'?'none':'left',buttons:pressed?1:0,clickCount:1});
+  const pointer=async(type,x,y,pressed=false)=>{
+    await send('Input.dispatchMouseEvent',{
+      type,x,y,button:type==='mouseMoved' && !pressed?'none':'left',buttons:pressed?1:0,clickCount:1});
+    if (type==='mouseMoved' && pressed) await page('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
   const click=async(x,y)=>{await pointer('mousePressed',x,y,true);await pointer('mouseReleased',x,y);};
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  assert.equal(await page("getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"),'#fdfdfd');
   await page(`globalThis.bodies=[];globalThis.originalRect=CanvasRenderingContext2D.prototype.fillRect;
     CanvasRenderingContext2D.prototype.fillRect=function(x,y,w,h){
-      if(this.canvas.id==='chart' && this.globalAlpha===1 && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<22 && h>2){
+      if(this.canvas.id==='chart' && this.globalAlpha===1 && ['#157e71','#bf465d'].includes(this.fillStyle) && w>2 && w<22 && h>2){
         const r=this.canvas.getBoundingClientRect();bodies.push([r.x+x+w/2,r.y+y+h/2]);
       } return originalRect.call(this,x,y,w,h);
     };document.querySelector('#chart').dispatchEvent(new KeyboardEvent('keydown',{key:'+'}));`);
@@ -71,9 +75,35 @@ try {
   assert.equal(await page("getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"),'#fdfdfd');
   assert.equal(await page("document.documentElement.dataset.chartTone"),'light');
   assert.match(await page("getComputedStyle(document.documentElement).getPropertyValue('--drawing-shadow')"),/#2c3e56/);
+  await page(`{const panel=document.querySelector('.selection-settings');panel.open=true;
+    panel.querySelector('[name=object]').click();const height=panel.querySelector('[name=markerHeight]');
+    height.value=55;height.dispatchEvent(new Event('change'));}`);
+  await page("document.querySelector('#editor [data-settings-ok]').click();document.querySelector('#open-chart-appearance').click()");
+  assert.equal(await page("JSON.parse(localStorage.getItem('chartropy.appearance.v1')).selection.object"),false);
+  assert.equal(await page("JSON.parse(localStorage.getItem('chartropy.appearance.v1')).selection.markerHeight"),55);
+  await page("[...document.querySelectorAll('.selection-settings button')].find(button=>button.textContent==='Restablecer efectos').click()");
   await page(`{const menu=document.querySelector('#editor-fields select');menu.value='Grafito';menu.dispatchEvent(new Event('change'));document.querySelector('#editor').close();CanvasRenderingContext2D.prototype.fillRect=originalRect;}`);
   assert.equal(await page("document.documentElement.dataset.chartTone"),'dark');
   assert.match(await page("getComputedStyle(document.documentElement).getPropertyValue('--drawing-shadow')"),/#b8d0ff/);
+  await page("document.querySelector('#snapshot-chart').click()");
+  await wait("document.querySelector('#snapshot-preview').naturalWidth>0");
+  assert.equal(await page(`(()=>{const ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(document.querySelector('#snapshot-preview'),0,0);return ctx.getImageData(0,0,1,1).data[3]})()`),255);
+  assert.equal(await page("document.querySelector('#snapshot-download').hidden"),await page('!isSecureContext'));
+  assert.equal(await page("fetch(document.querySelector('#snapshot-open').href).then(async r=>(await r.blob()).type)"),'image/png');
+  if (await page('isSecureContext')) {
+    await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
+    const [name,x,y]=await page(`(()=>{const link=document.querySelector('#snapshot-download'),r=link.getBoundingClientRect();
+      return [link.download,r.x+r.width/2,r.y+r.height/2];})()`);
+    await click(x,y);
+    let png;
+    for (let attempt=0;attempt<40 && !png;attempt++) {
+      png=await readFile(join(profile,name)).catch(()=>null);
+      if (!png) await delay(100);
+    }
+    assert.equal(png?.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  }
+  await page("document.querySelector('#snapshot-dialog').close()");
   await change('drawing-tool','segment');
   await page("document.querySelector('#draw-zone').click()");
   await click(cx-75,cy+20);await click(cx+45,cy+42);
@@ -111,8 +141,11 @@ try {
   assert.deepEqual(await currentAnchors(),movedAnchors);
   await page("document.querySelector('#source').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))");
   assert.ok(await page("document.querySelector('#finish-edit').hidden"));
-  await page("{const undo=document.querySelector('#undo-zone');while(!undo.hidden) undo.click();}");
-  assert.ok(await page("document.querySelector('#undo-zone').hidden"));
+  await page("{const undo=document.querySelector('#undo-zone');while(!undo.disabled) undo.click();}");
+  assert.ok(await page("document.querySelector('#undo-zone').disabled"));
+  assert.ok(await page("!document.querySelector('#redo-zone').disabled && document.querySelector('#chart-actions').lastElementChild.lastElementChild.id==='redo-zone'"));
+  assert.equal(await page("document.querySelector('#draw-magnet').previousElementSibling.id"),'toolset-toggle');
+  await page("document.querySelector('#redo-zone').click();document.querySelector('#undo-zone').click()");
   const chartImage=()=>page("document.querySelector('#chart').toDataURL()");
   const drag=async(x,y,dx,dy)=>{
     await pointer('mousePressed',x,y,true);
@@ -186,6 +219,18 @@ try {
       if(name==='Footprint') {
         assert.ok(await page("document.querySelectorAll('#footprint-detail tr').length>3"));
         assert.match(await page("document.querySelector('#footprint-detail').textContent"),/POC/);
+        await page(`{document.querySelector('#open-chart-appearance').click();const select=document.querySelector('#editor-fields select');
+          select.value='Porcelana';select.dispatchEvent(new Event('change'));document.querySelector('#editor').close();}`);
+        await page(`{const ctx=document.querySelector('#chart').getContext('2d'),rect=ctx.fillRect,text=ctx.fillText,dash=ctx.setLineDash;
+          globalThis.footprintMarks={poc:0,area:0,totals:0,values:0};
+          ctx.fillRect=function(...args){if(this.fillStyle==='#192334')footprintMarks.poc++;return rect.apply(this,args)};
+          ctx.fillText=function(label,...args){if(label==='Delta')footprintMarks.totals++;
+            if(this.font.startsWith('500 11px') && /^[0-9]/.test(label))footprintMarks.values++;return text.call(this,label,...args)};
+          ctx.setLineDash=function(args){if(args[0]===2 && args[1]===3)footprintMarks.area++;return dash.call(this,args)};
+          globalThis.restoreFootprint=()=>Object.assign(ctx,{fillRect:rect,fillText:text,setLineDash:dash});
+          document.querySelector('[data-margin=left]').dispatchEvent(new Event('input'));}`);
+        await wait('footprintMarks.poc>0 && footprintMarks.area>0 && footprintMarks.totals>0 && footprintMarks.values>0');
+        await page('restoreFootprint()');
       }
       if(name==='TEMA'){
         await page("document.querySelector('.layer-row button').click()");
@@ -201,6 +246,9 @@ try {
         const shot=await send('Page.captureScreenshot',{format:'png'});
         await writeFile(join(output,name+'-'+width+'.png'),Buffer.from(shot.data,'base64'));
       }
+      if(name==='Footprint') await page(`{document.querySelector('#open-chart-appearance').click();
+        const select=document.querySelector('#editor-fields select');select.value='Grafito';select.dispatchEvent(new Event('change'));
+        document.querySelector('#editor').close();}`);
     }
   }
   await change('example','price');
@@ -217,7 +265,9 @@ try {
   const firstX=mx+mw*.4,firstY=my+mh*.62;
   const tap=async(x,y)=>{await touch('touchStart',x,y);await touch('touchEnd');};
   const press=async selector=>{
-    const [x,y]=await page(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    const [x,y]=await page(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});
+      let b=button.getBoundingClientRect();
+      if (b.top<0 || b.bottom>innerHeight) {button.scrollIntoView({block:'nearest'});b=button.getBoundingClientRect();}
       return [b.left+b.width/2,b.top+b.height/2]})()`);
     await tap(x,y);
   };
@@ -284,7 +334,24 @@ try {
   await page("document.querySelector('[aria-keyshortcuts=H]').click()");
   assert.equal(await page("document.querySelectorAll('#tool-options button').length"),4);
   await page("document.querySelector('#tool-options').hidePopover()");
+  assert.equal(await page("document.querySelector('#tools-rail').dataset.scrollAxis"),'vertical');
+  await press('#toolset-toggle');
+  assert.equal(await page("document.querySelector('#tools-rail').dataset.toolset"),'default');
+  await press('#toolset-toggle');
+  assert.equal(await page("getComputedStyle(document.querySelector('.rail-favorites')).display"),'flex');
+  await page(`{document.querySelector('#open-drawing-library').click();const query=document.querySelector('#drawing-search');
+    query.value='Short Position';query.dispatchEvent(new Event('input'));document.querySelector('[data-favorite=short]').click();}`);
+  assert.equal(await page("document.querySelector('.rail-favorites [data-favorite-tool=short]')"),null);
+  await page("document.querySelector('[data-favorite=short]').click();document.querySelector('#drawing-library').close()");
+  assert.ok(await page("!!document.querySelector('.rail-favorites [data-favorite-tool=short]')"));
   await change('toolbar-orientation','horizontal');
+  assert.equal(await page("getComputedStyle(document.querySelector('#tools-rail .rail-favorites')).display"),'flex');
+  assert.equal(await page("getComputedStyle(document.querySelector('#tools-rail .standard-tool-group')).display"),'none');
+  await press('#toolset-toggle');
+  assert.equal(await page("document.querySelector('#tools-rail').dataset.toolset"),'default');
+  assert.equal(await page("getComputedStyle(document.querySelector('[aria-keyshortcuts=H]').parentElement).display"),'flex');
+  await press('#toolset-toggle');
+  assert.equal(await page("document.querySelector('#tools-rail').dataset.toolset"),'favorites');
   await page("document.querySelector('.tool-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
   assert.equal(await page("document.querySelector('.chart-body').dataset.tools"),'floating');
   assert.ok(await page("document.querySelector('.tool-strip').scrollWidth>document.querySelector('.tool-strip').clientWidth"));
@@ -341,15 +408,16 @@ try {
   await press('#draw-context-color');
   await wait("document.querySelector('#drawing-colors').matches(':popover-open')");
   await press('#drawing-swatches [data-color="#648CF1"]');
-  assert.equal(await drawing('layers[0].color'),'#648CF1');
+  assert.equal(await drawing('layers[0].strokeColor'),'#648CF1');
   await press('#add-drawing-color');
   await page("document.querySelector('#drawing-hex').value='#2040A0';document.querySelector('#drawing-custom-color').requestSubmit()");
-  assert.equal(await drawing('layers[0].color'),'#2040A0');
+  assert.equal(await drawing('layers[0].strokeColor'),'#2040A0');
   await page("{const input=document.querySelector('#drawing-opacity-value');input.value=57;input.dispatchEvent(new Event('change'))}");
-  assert.equal(await drawing('layers[0].opacity'),.57);
   await paint();
   const paletteShot=await send('Page.captureScreenshot',{format:'png'});
   await writeFile(join(output,'palette-390.png'),Buffer.from(paletteShot.data,'base64'));
+  assert.equal(await drawing('layers[0].strokeColor'),'#2040A0');
+  assert.equal(await drawing('layers[0].opacity'),.57);
   await press('#draw-context-width');
   await wait("document.querySelector('#drawing-widths').matches(':popover-open')");
   await press('#drawing-widths button:nth-child(4)');
@@ -382,9 +450,51 @@ try {
   await press('#draw-context-more');
   await press('#draw-context-settings');
   assert.ok(await page("document.querySelector('#drawing-inspector').open"));
+  const strokeColor='#drawing-inspector button[aria-label="Color del trazo"]';
+  await page(`{const ctx=document.querySelector('#chart').getContext('2d'),stroke=ctx.stroke;globalThis.liveColor=false;
+    ctx.stroke=function(){if(this.strokeStyle==='#f19a39')liveColor=true;return stroke.call(this);};}`);
+  await press(strokeColor);
+  await wait("document.querySelector('#drawing-inspector .style-color-panel').matches(':popover-open')");
+  await press('#drawing-inspector .style-color-panel button[value="#F19A39"]');
+  await wait('liveColor');
+  assert.ok(await page(`(()=>{const panel=document.querySelector('#drawing-inspector .style-color-panel');
+    const current=panel.querySelector('[aria-pressed=true]'),box=current.getBoundingClientRect();
+    const next=current.nextElementSibling.getBoundingClientRect();
+    return getComputedStyle(current).backgroundColor==='rgb(241, 154, 57)' && box.right<next.left &&
+      Math.abs(box.width-box.height)<1 && document.elementFromPoint(box.x+3,box.y+3)===current;})()`));
+  const stylePaletteShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'style-palette-390.png'),Buffer.from(stylePaletteShot.data,'base64'));
+  await press('#drawing-inspector-title');
+  await wait("!document.querySelector('#drawing-inspector .style-color-panel:popover-open')");
+  await wait("document.querySelector('#drawing-inspector button[aria-label=\"Color del trazo\"] i').style.getPropertyValue('--swatch')==='#F19A39'");
+  assert.equal(await drawing('layers[0].strokeColor'),'#2040A0');
+  assert.equal(await page("document.querySelector('#drawing-inspector:modal')"),null);
+  await page("document.querySelector('#drawing-inspector footer [data-settings-cancel]').click()");
+  assert.equal(await drawing('layers[0].strokeColor'),'#2040A0');
+  await press('#draw-context-more');
+  await press('#draw-context-settings');
+  const [winX,winY,width]=await page(`(()=>{const r=document.querySelector('#drawing-inspector header').getBoundingClientRect();
+    return [r.left+r.width*.55,r.top+r.height/2,r.width];})()`);
+  assert.ok(width<350);
+  await touch('touchStart',winX,winY);
+  await touch('touchMove',winX-20,winY-30);
+  await touch('touchEnd');
+  await wait("document.querySelector('#drawing-inspector').dataset.moved==='true'");
+  await paint();
+  assert.ok(await page(`(()=>{const element=document.querySelector(${JSON.stringify(strokeColor)}),box=element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));})()`),'El selector sigue accesible tras mover la ventana');
+  await press(strokeColor);
+  await wait("document.querySelector('#drawing-inspector .style-color-panel').matches(':popover-open')");
+  await press('#drawing-inspector .style-color-panel button[value="#F19A39"]');
+  await wait("document.querySelector('#drawing-inspector button[aria-label=\"Color del trazo\"] i').style.getPropertyValue('--swatch')==='#F19A39'");
+  await press('#instrument');
+  await wait("!document.querySelector('#drawing-inspector').open");
+  assert.equal(await drawing('layers[0].strokeColor'),'#F19A39');
+  await page("document.querySelector('#layer-toggles .layer-row:last-child button').click()");
   await page("document.querySelector('[data-drawing-tab=visibility]').click()");
   assert.equal(await page("document.querySelectorAll('.time-rule').length"),8);
-  await page("document.querySelector('#accept-drawing-style').click()");
+  await page("document.querySelector('[data-drawing-tab=style]').click()");
+  await page("[...document.querySelectorAll('#drawing-inspector-fields button')].find(b=>b.textContent==='Mover puntos').click()");
   await page("document.querySelector('#draw-context-template').scrollIntoView({block:'nearest',inline:'nearest'});document.querySelector('#draw-context-template').click()");
   await wait("document.querySelector('#drawing-templates').matches(':popover-open')");
   await page("document.querySelector('#save-drawing-template').click()");
@@ -427,11 +537,12 @@ try {
   })`);
   await paint();
   await page(`globalThis.touchEvents=[];for(const name of ['pointerdown','pointerup','pointercancel','click']) document.addEventListener(name,event=>touchEvents.push([name,event.target.id,Math.round(performance.now()),event.clientX,event.clientY]),true);
-    globalThis.mobileCandles=[];globalThis.rsiSegments=[];globalThis.rsiTop=null;
+    globalThis.mobileCandles=[];globalThis.rsiSegments=[];globalThis.rsiTop=null;globalThis.timeGradients=[];
     globalThis.editorClicks=0;
     document.querySelector('#editor').addEventListener('click',()=>editorClicks++);
     const body=chartContext.fillRect, label=chartContext.fillText, lineTo=chartContext.lineTo;
     chartContext.fillRect=function(x,y,w,h){
+      if(this.fillStyle instanceof CanvasGradient && h===45) timeGradients.push([x,y,w,h]);
       if(this.globalAlpha===1 && ['#29a993','#e06b79'].includes(this.fillStyle) && w>2 && w<16 && h>2){
         const r=this.canvas.getBoundingClientRect();mobileCandles.push([r.x+x+w/2,r.y+y+h/2]);
       }
@@ -455,11 +566,24 @@ try {
   await tap(mobileCandleX,mobileCandleY);
   assert.ok(await page("document.querySelector('#object-selection').textContent.includes('Candles') && !document.querySelector('#object-selection').hidden && !document.querySelector('#editor').open"),
     JSON.stringify(await page("({touchEvents,selection:document.querySelector('#object-selection').textContent})")));
+  await wait(`document.querySelector('[data-selection-effect=object]')?.getAnimations().length===1 &&
+    document.querySelector('[data-selection-effect=time]')?.getAnimations().length===1`);
+  assert.ok(await page(`(()=>{const mask=document.querySelector('[data-selection-effect=object]');
+    const bounds=mask.getBoundingClientRect(),chart=document.querySelector('#chart').getBoundingClientRect();
+    return bounds.top>=chart.top && bounds.bottom<chart.bottom && bounds.width<chart.width &&
+      getComputedStyle(mask).pointerEvents==='none' && Math.max(...mask.getAnimations()[0].effect.getKeyframes().map(frame=>Number(frame.opacity)))<=.28;})()`));
+  assert.ok(await page(`(()=>{const band=document.querySelector('[data-selection-effect=time]'),chart=document.querySelector('#chart');
+    return band.getAnimations()[0].effect.getTiming().duration===1450 && Number(getComputedStyle(band).zIndex)<Number(getComputedStyle(chart).zIndex) &&
+      chart.getContext('2d').getContextAttributes().alpha;})()`));
   await tap(mobileCandleX,mobileCandleY);
   try {await wait("document.querySelector('#editor').open");}
   catch (error) {throw new Error(JSON.stringify(await page("({touchEvents,selection:document.querySelector('#object-selection').textContent})")),{cause:error});}
   assert.equal(await page('editorClicks'),0,'El tap que abre el editor no puede activar sus controles');
   await page("document.querySelector('#editor').close()");
+  await wait("document.querySelector('[data-selection-effect=time]').hidden && document.querySelector('[data-selection-effect=object]').hidden");
+  await page(`timeGradients.length=0;document.querySelector('[data-margin=left]').dispatchEvent(new Event('input'))`);
+  await wait('timeGradients.length>0');
+  assert.ok(await page("timeGradients.at(-1)[1]>document.querySelector('#chart').clientHeight-90"));
 
   await page("document.querySelector('#open-object-tree').click()");
   await page("document.querySelector('#object-tree-list [data-object-id=trade] .eye-mark').parentElement.click()");
@@ -473,6 +597,9 @@ try {
   const [rsix,rsiy]=await page('rsiSegments.at(-1)');
   await tap(ax+rsix,ay+rsiy);
   assert.match(await page("document.querySelector('#object-selection').textContent"),/RSI/);
+  await wait("!document.querySelector('[data-selection-effect=object]').hidden");
+  assert.ok(await page(`(()=>{const pulse=document.querySelector('[data-selection-effect=object]').getBoundingClientRect();
+    const chart=document.querySelector('#chart').getBoundingClientRect();return pulse.top>chart.top+chart.height/2;})()`));
   await tap(ax+rsix,ay+rsiy);
   await wait("document.querySelector('#editor').open && document.querySelector('#editor-title').textContent==='RSI'");
   assert.equal(await page('editorClicks'),0);
@@ -482,13 +609,95 @@ try {
   const panelTop=await page('rsiTop');
   const [px,py,pw]=await chartBounds();
   const axisSpace=await page("parseFloat(document.querySelector('#chart').parentElement.style.getPropertyValue('--price-axis-space'))");
-  const empty=[px+pw-axisSpace-7,py+panelTop+15];
+  const empty=[px+pw-axisSpace-7,py+panelTop+2];
   assert.equal(await page("document.elementFromPoint("+empty[0]+","+empty[1]+").id"),'chart');
   await tap(...empty);await tap(...empty);
   try {await wait("!document.querySelector('#restore-panes').hidden && rsiTop<"+panelTop/2);}
   catch (error) {throw new Error(JSON.stringify(await page("({events:touchEvents.slice(-10),rsiTop,selection:document.querySelector('#object-selection').textContent})")),{cause:error});}
   await page("document.querySelector('#restore-panes').click()");
   await wait("document.querySelector('#restore-panes').hidden && rsiTop>="+(panelTop-1));
+
+  await change('toolbar-orientation','horizontal');
+  await press('.rail-favorites [data-favorite-tool=long]');
+  await paint();
+  const [ox,oy,ow,oh]=await chartBounds();
+  await tap(ox+ow*.36,oy+oh*.34);
+  await wait("!document.querySelector('#selected-drawing').hidden");
+  await wait("!document.querySelector('[data-selection-effect=object]').hidden");
+  const position=()=>page("Object.values(JSON.parse(localStorage.getItem('chartropy.drawings.v1')).recordings).flatMap(group=>group.layers).find(layer=>layer.manualTool==='long')");
+  const originalPosition=await position();
+  assert.equal(originalPosition.anchors.length,4);
+  assert.equal(originalPosition.width,.75);
+  assert.ok(originalPosition.anchors[1].value>originalPosition.anchors[0].value);
+  assert.ok(originalPosition.anchors[2].value<originalPosition.anchors[0].value);
+  await press('#draw-context-fill');
+  await wait("document.querySelector('#drawing-colors').matches(':popover-open')");
+  await press('#drawing-swatches [data-color="#219884"]');
+  assert.equal((await position()).position.targetColor,'#219884');
+  assert.equal((await position()).strokeColor,undefined);
+  await page("document.querySelector('#drawing-colors').hidePopover()");
+  await page("document.querySelector('#draw-context-settings').click();document.querySelector('[data-drawing-tab=inputs]').click()");
+  await page(`{const fields=document.querySelector('#drawing-inspector-fields');const select=fields.querySelector('[data-position-sizing]');
+    select.value='fixed';select.dispatchEvent(new Event('change',{bubbles:true}));const qty=fields.querySelector('[data-position-field=quantity]');
+    qty.value='2.5';qty.dispatchEvent(new Event('input',{bubbles:true}));const target=fields.querySelector('[data-position-ticks="1"]');
+    target.value='26';target.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#accept-drawing-style').click();}`);
+  assert.equal((await position()).position.quantity,2.5);
+  assert.equal((await position()).position.alwaysZones,true);
+  assert.ok(Math.abs((await position()).anchors[1].value-originalPosition.anchors[0].value-.00026)<1e-8);
+  await page(`{document.querySelector('#draw-context-settings').click();document.querySelector('[data-drawing-tab=style]').click();
+    const width=document.querySelector('#drawing-inspector-fields input[type=number]');
+    width.value='.9';width.dispatchEvent(new Event('input',{bubbles:true}))}`);
+  const inspectorShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'position-style-390.png'),Buffer.from(inspectorShot.data,'base64'));
+  await page("document.querySelector('#accept-drawing-style').click()");
+  assert.equal((await position()).width,.9);
+  await page(`globalThis.positionHandles=[];const plot=document.querySelector('#chart').getContext('2d'),rect=plot.rect;
+    plot.rect=function(x,y,w,h){if(w===10 && h===10)positionHandles.push([x+5,y+5]);rect.call(this,x,y,w,h);};
+    document.querySelector('[data-margin=left]').dispatchEvent(new Event('input'));`);
+  await wait('positionHandles.length>=3');
+  const [stopX,stopY]=await page(`(()=>{const [x,y]=positionHandles.slice(-3).sort((a,b)=>b[1]-a[1])[0];
+    const bounds=document.querySelector('#chart').getBoundingClientRect();return [bounds.left+x,bounds.top+y];})()`);
+  await touch('touchStart',stopX,stopY);
+  await touch('touchMove',stopX,stopY+16);
+  await touch('touchEnd');
+  const adjustedPosition=await position();
+  assert.ok(adjustedPosition.anchors[2].value<originalPosition.anchors[2].value);
+  assert.deepEqual(adjustedPosition.anchors[3],originalPosition.anchors[3]);
+  await page(`{document.querySelector('#draw-context-settings').click();const entry=document.querySelector('[data-position-entry]');
+    entry.value=entry.valueAsNumber+.0003;entry.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#accept-drawing-style').click();}`);
+  const shiftedPosition=await position();
+  assert.ok(shiftedPosition.anchors.slice(0,3).every((anchor,i)=>Math.abs(anchor.value-adjustedPosition.anchors[i].value-.0003)<1e-8));
+  await paint();
+  const positionShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'position-390.png'),Buffer.from(positionShot.data,'base64'));
+  await page(`globalThis.positionLabels=[];const ctx=document.querySelector('#chart').getContext('2d'),text=ctx.fillText;
+    ctx.fillText=function(value,...args){if(/^(TP  |SL  |Long  )/.test(value))positionLabels.push(value);text.call(this,value,...args);};
+    document.querySelector('[data-margin=left]').dispatchEvent(new Event('input'));`);
+  await wait('positionLabels.length>0');
+  await page("document.querySelector('#finish-edit').click();positionLabels.length=0");
+  await paint();
+  assert.deepEqual(await page('positionLabels'),[]);
+
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:660,deviceScaleFactor:1,mobile:true});
+  await change('toolbar-orientation','vertical');
+  await page("document.querySelector('.chart-body').scrollIntoView({block:'start'})");
+  await paint();
+  assert.ok(await page(`(()=>{const strip=document.querySelector('.tool-strip');
+    const stage=document.querySelector('.chart-stage').getBoundingClientRect();
+    const chart=document.querySelector('#chart').getBoundingClientRect();
+    return stage.bottom-chart.bottom<12 && strip.scrollHeight>strip.clientHeight && strip.hasAttribute('data-can-scroll-forward');})()`));
+  const [stripX,stripY]=await page(`(()=>{const r=document.querySelector('.tool-strip').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height*.70];})()`);
+  await touch('touchStart',stripX,stripY);
+  await touch('touchMove',stripX,stripY-30);
+  await touch('touchMove',stripX,stripY-110);
+  await touch('touchEnd');
+  await wait("document.querySelector('.tool-strip').scrollTop>0 && document.querySelector('.tool-strip').hasAttribute('data-can-scroll-back')");
+  const railShot=await send('Page.captureScreenshot',{format:'png'});
+  await writeFile(join(output,'toolbar-scroll-390.png'),Buffer.from(railShot.data,'base64'));
+  await page("document.querySelector('.tool-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  await paint();
+  assert.ok(await page(`(()=>{const box=document.querySelector('#chart').getBoundingClientRect();
+    return Math.abs(box.left)<1 && Math.abs(box.right-innerWidth)<1 && document.querySelector('[data-margin=right]').value==='0';})()`));
 
   if(process.argv.includes('--gallery')){
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});

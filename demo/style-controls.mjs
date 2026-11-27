@@ -57,8 +57,34 @@ export function strokePicker(title, options, value, change) {
 export function colorPicker(title, value, change) {
   const mark=document.createElement('i');
   mark.className='style-color-preview';
-  const {field,current,choices}=picker(title,[]);
-  field.classList.add('style-color-picker');
+  const field=document.createElement('div');
+  field.className='style-picker style-color-picker';
+  const current=document.createElement('button');
+  current.type='button';
+  current.className='style-color-trigger';
+  current.setAttribute('aria-label',title);
+  const choices=document.createElement('div');
+  choices.className='drawing-popover color-palette style-color-panel';
+  choices.popover='auto';
+  current.popoverTargetElement=choices;
+  choices.setAttribute('role','group');
+  choices.setAttribute('aria-label',title);
+  current.setAttribute('aria-expanded','false');
+  let listeners,touchStart;
+  function place() {
+    const viewport=window.visualViewport;
+    const left=(viewport?.offsetLeft ?? 0)+8;
+    const top=(viewport?.offsetTop ?? 0)+8;
+    const right=left+(viewport?.width ?? innerWidth)-16;
+    const bottom=top+(viewport?.height ?? innerHeight)-16;
+    const anchor=current.getBoundingClientRect();
+    choices.style.maxWidth=Math.max(1,right-left)+'px';
+    choices.style.maxHeight=Math.max(1,bottom-top)+'px';
+    const width=choices.offsetWidth,height=choices.offsetHeight;
+    choices.style.left=Math.max(left,Math.min(anchor.right-width,right-width))+'px';
+    const wanted=anchor.bottom+6+height<=bottom ? anchor.bottom+6 : anchor.top-height-6;
+    choices.style.top=Math.max(top,Math.min(wanted,bottom-height))+'px';
+  }
   const grid=document.createElement('div');
   grid.className='drawing-swatches';
   function refresh() {
@@ -66,9 +92,10 @@ export function colorPicker(title, value, change) {
     for (const button of grid.children) button.setAttribute('aria-pressed',String(button.value===value?.toUpperCase()));
   }
   function choose(color) {
+    if (color===value) return;
     value=color;
-    change(color);
     refresh();
+    change(color);
   }
   for (const color of colors) {
     const button=document.createElement('button');
@@ -94,7 +121,49 @@ export function colorPicker(title, value, change) {
   const controls=document.createElement('div');
   controls.className='custom-color-form';
   controls.append(hex,apply);
+  function close() {choices.hidePopover();current.focus({preventScroll:true});}
+  function setOpen(open) {
+    if (open===choices.matches(':popover-open')) return;
+    if (!open) {close();return;}
+    choices.showPopover({source:current});
+    place();
+    listeners=new AbortController();
+    const options={signal:listeners.signal};
+    window.addEventListener('resize',place,options);
+    window.addEventListener('scroll',place,{...options,capture:true,passive:true});
+    window.visualViewport?.addEventListener('resize',place,options);
+    window.visualViewport?.addEventListener('scroll',place,options);
+    current.closest('dialog')?.addEventListener('settingsmove',place,options);
+    current.closest('dialog')?.addEventListener('close',()=>{
+      if (choices.matches(':popover-open')) choices.hidePopover();
+      listeners.abort();
+    },{...options,once:true});
+  }
+  current.onpointerdown=event=>{
+    touchStart=event.pointerType==='touch' ?
+      {x:event.clientX,y:event.clientY,open:!choices.matches(':popover-open')} : null;
+  };
+  current.onpointerup=event=>{
+    if (event.pointerType!=='touch' || !touchStart ||
+        Math.hypot(event.clientX-touchStart.x,event.clientY-touchStart.y)>8) return;
+    const gesture=touchStart;
+    setTimeout(()=>{
+      if (touchStart===gesture && current.closest('dialog[open]')) setOpen(gesture.open);
+    },0);
+  };
+  current.onpointercancel=()=>{touchStart=null;};
+  current.onclick=event=>{
+    event.preventDefault();
+    if (!touchStart || !event.isTrusted || event.detail===0) setOpen(!choices.matches(':popover-open'));
+  };
+  choices.addEventListener('beforetoggle',event=>{
+    current.setAttribute('aria-expanded',String(event.newState==='open'));
+    if (event.newState==='open') return;
+    listeners?.abort();
+    hex.value='';
+  });
   choices.append(grid,controls);
+  field.append(current,choices);
   refresh();
   return field;
 }

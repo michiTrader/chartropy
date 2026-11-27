@@ -3,13 +3,19 @@ import {drawingById} from '../src/drawings.mjs';
 
 const id = name => document.getElementById(name);
 
-export function drawingTools(chart, {choose, cancel}) {
+export function drawingTools(chart, {choose, cancel, openFavorites}) {
   function selectTool(tool) {off();choose(tool);}
   const rail = id('tools-rail');
   const strip=document.createElement('div');
   strip.className='tool-strip toolbar-scroll';
   const menu=id('tool-options');
   const handle=document.createElement('button');
+  const toggle=id('toolset-toggle');
+  const favoriteGroup=document.createElement('div');
+  favoriteGroup.className='tool-group rail-favorites';
+  favoriteGroup.setAttribute('role','group');
+  favoriteGroup.setAttribute('aria-label','Herramientas favoritas');
+  strip.append(favoriteGroup);
   handle.type='button';handle.className='tool-grip';
   const gripMark=document.createElement('i');
   gripMark.className='grip-mark';
@@ -25,13 +31,23 @@ export function drawingTools(chart, {choose, cancel}) {
   });
   placement.onchange=()=>place(placement.value);
   rail.dataset.orientation='vertical';
+  rail.dataset.toolset='favorites';
   const updateScroll=watchToolbarScroll(strip,rail);
+  let showFloatingFavorites=false;
   function updateToolAxis() {
     const next=rail.dataset.placement==='above' ? 'horizontal' : rail.dataset.orientation;
     if (rail.dataset.scrollAxis!==next) strip.scrollTop=strip.scrollLeft=0;
     rail.dataset.scrollAxis=next;
+    syncFavorites();
     updateScroll();
   }
+  toggle.onclick=()=>{
+    rail.dataset.toolset=rail.dataset.toolset==='favorites' ? 'default' : 'favorites';
+    strip.scrollTop=strip.scrollLeft=0;
+    syncFavorites();
+    updateScroll();
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  };
   rail.dataset.scrollAxis='vertical';
   id('toolbar-orientation').onchange=event=>{
     rail.dataset.orientation=favorites.dataset.orientation=event.target.value;
@@ -39,6 +55,16 @@ export function drawingTools(chart, {choose, cancel}) {
   };
   const board = id('whiteboard');
   const favorites=id('favorite-tools');
+  const favoriteList=id('favorite-tool-list');
+  let activeTool=null;
+  function syncFavorites() {
+    const horizontal=rail.dataset.scrollAxis==='horizontal';
+    const showFavoriteTools=rail.dataset.toolset==='favorites';
+    toggle.setAttribute('aria-pressed',String(showFavoriteTools));
+    toggle.textContent=showFavoriteTools ? '★' : '☆';
+    toggle.title=showFavoriteTools ? 'Mostrar barra de herramientas' : 'Mostrar favoritos';
+    favorites.hidden=horizontal || showFavoriteTools || !showFloatingFavorites || !favoriteList.children.length;
+  }
   const favoriteGrip=id('favorite-grip');
   positionToolbar(favorites,favorites.parentElement,favoriteGrip);
   const context = board.getContext('2d');
@@ -48,7 +74,7 @@ export function drawingTools(chart, {choose, cancel}) {
   let group;
   function section(label) {
     group=document.createElement('div');
-    group.className='tool-group';
+    group.className='tool-group standard-tool-group';
     group.setAttribute('role','group');
     group.setAttribute('aria-label',label);
     strip.append(group);
@@ -229,19 +255,30 @@ export function drawingTools(chart, {choose, cancel}) {
     if (action && !action.closest('[hidden]') && !(action===cursor && matchMedia('(pointer: coarse)').matches)) { event.preventDefault(); action.click(); }
   });
   return {reset(){strokes.length=0;off();},off,redraw,syncCursor,choose:selectTool,setFavorites(ids,visible) {
-    const list=id('favorite-tool-list');
-    list.replaceChildren();
-    for (const id of ids) {
-      const tool=drawingById.get(id);
-      if (!tool) continue;
-      const button=document.createElement('button');
-      button.type='button';button.textContent=tool.icon;button.title=tool.name;
-      button.setAttribute('aria-label',tool.name);
-      button.onclick=()=>selectTool(id);
-      list.append(button);
+    const tools=ids.map(id=>drawingById.get(id)).filter(Boolean);
+    for (const list of [favoriteList,favoriteGroup]) {
+      list.replaceChildren(...tools.map(tool=>{
+        const button=document.createElement('button');
+        button.type='button';button.textContent=tool.icon;button.title=tool.name;
+        button.setAttribute('aria-label',tool.name);
+        button.setAttribute('aria-pressed',String(tool.id===activeTool));
+        button.dataset.favoriteTool=tool.id;
+        button.onclick=()=>selectTool(tool.id);
+        return button;
+      }));
     }
-    favorites.hidden=!visible || !list.children.length;
+    const edit=document.createElement('button');
+    edit.type='button';edit.textContent='+';edit.title='Editar favoritos';
+    edit.setAttribute('aria-label','Editar favoritos');
+    edit.onclick=openFavorites;
+    favoriteGroup.append(edit);
+    showFloatingFavorites=visible;
+    syncFavorites();
+    updateScroll();
   },activate(tool) {
+    activeTool=tool;
+    for (const list of [favoriteList,favoriteGroup]) for (const button of list.querySelectorAll('[data-favorite-tool]'))
+      button.setAttribute('aria-pressed',String(button.dataset.favoriteTool===tool));
     for (const button of strip.querySelectorAll('[data-tools]')) {
       const active=button.dataset.tools.split(' ').includes(tool);
       button.setAttribute('aria-pressed',String(active));

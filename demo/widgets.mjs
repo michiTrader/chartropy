@@ -1,4 +1,5 @@
 import {widgetAt} from '../src/layers.mjs';
+import {selectionDefaults} from '../src/selection-effects.mjs';
 
 function floatingWindow(layer, content, bounds) {
   const frame = document.createElement('div');
@@ -62,7 +63,7 @@ function floatingWindow(layer, content, bounds) {
   return {frame, observer};
 }
 
-export function chartWidgets(containers,recording,onAction,isVisible=()=>true) {
+export function chartWidgets(containers,recording,onAction,isVisible=()=>true,selectionOptions=()=>selectionDefaults) {
   const controls = [];
   containers.floating.resizeObservers?.forEach(observer=>observer.disconnect());
   containers.floating.resizeObservers=[];
@@ -77,6 +78,17 @@ export function chartWidgets(containers,recording,onAction,isVisible=()=>true) {
     const frame = floating?.frame ?? element;
     container.append(frame);
     let previous;
+    let pulse;
+    frame.addEventListener('click',()=>{
+      pulse?.cancel();
+      const {object,objectColor,objectOpacity,objectBlur,objectDuration}=selectionOptions();
+      if (!object || objectOpacity<=0) return;
+      const color=`color-mix(in srgb, ${objectColor ?? 'var(--signal)'} ${objectOpacity*100}%, transparent)`;
+      const glow=`0 0 0 1px ${color}, 0 0 ${objectBlur*2}px ${color}`;
+      pulse=frame.animate([{boxShadow:glow},
+        {boxShadow:matchMedia('(prefers-reduced-motion: reduce)').matches ? glow : '0 0 0 transparent'}],
+        {duration:objectDuration,easing:'ease-out'});
+    });
     if (layer.kind === 'button') {
       element.type = 'button';
       element.addEventListener('click', () => { if (previous) onAction(previous.action); });

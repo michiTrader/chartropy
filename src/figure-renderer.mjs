@@ -1,6 +1,7 @@
 import {forecastPaths} from './forecast-drawings.mjs';
 import {patternLabels} from './drawings.mjs';
 import {footprintProfile, volumeProfile, volumeSeries} from './drawing-data.mjs';
+import {positionAnchors,positionDefaults,positionEntryWidth,positionProgress,positionSizing,positionTools} from './position-drawing.mjs';
 
 const fib=[0,.236,.382,.5,.618,.786,1];
 const mix=(a,b,t)=>a+(b-a)*t;
@@ -25,24 +26,81 @@ function cyclicLines(tool,a,b,g) {
   });
 }
 
-function positionPaths(tool,a,b,c,item,g) {
-  const direction=tool==='long' ? 1 : -1;
-  const entry=item.vertices[0].value;
-  const target=entry+direction*Math.abs(item.vertices[1].value-entry);
-  const stop=entry-direction*Math.abs(item.vertices[2].value-entry);
-  const end=Math.max(a.x+8,b.x,c.x);
-  const reward=Math.abs(target-entry), risk=Math.abs(entry-stop);
-  const ratio=risk ? (reward/risk).toFixed(2) : '—';
-  const price=value=>g.priceFormat?.format(value) ?? String(value);
-  const boxes=[
-    rectangle(a,{x:end,y:g.y(target)},{fill:true,color:g.colors.up}),
-    rectangle(a,{x:end,y:g.y(stop)},{fill:true,color:g.colors.down}),
-    line(a,{x:end,y:a.y}),
-    {...annotation({x:a.x,y:g.y(target)-4},'TP '+price(target)+'  ·  +'+price(reward)),badge:true,color:g.colors.up},
-    {...annotation({x:a.x,y:g.y(stop)+18},'SL '+price(stop)+'  ·  −'+price(risk)),badge:true,color:g.colors.down},
-    {...annotation({x:a.x,y:a.y-8},(direction===1?'LONG':'SHORT')+'  '+price(entry)+'  ·  R '+ratio),badge:true,color:g.colors.ink}
-  ];
-  return boxes;
+const amountFormat=new Intl.NumberFormat('en',{maximumFractionDigits:2});
+const pnlFormat=new Intl.NumberFormat('en',{maximumFractionDigits:6,signDisplay:'exceptZero'});
+const quantityFormat=new Intl.NumberFormat('en',{maximumSignificantDigits:8});
+
+function positionPaths(item,g,style) {
+  const [entry,target,stop,width]=positionAnchors(item.vertices,item.tool);
+  if (!width) return [];
+  const long=item.tool==='long';
+  const x=g.x(entry.index+(entry.xOffset ?? 0));
+  const end=Math.max(x+2,g.x(width.index+(width.xOffset ?? 0)));
+  if (end<g.left || x>g.right) return [];
+  const y=g.y(entry.value), targetY=g.y(target.value), stopY=g.y(stop.value);
+  const config={...positionDefaults,...style.position};
+  const selected=Boolean(style.id && style.id===g.selectedDrawingId);
+  const showZones=selected || style.preview || config.alwaysZones;
+  const showStats=!g.hitTesting && !g.selectionMask && config.labels!=='hidden' && (selected || config.alwaysStats) && !style.preview;
+  const gain=config.targetColor ?? g.colors.up, loss=config.stopColor ?? g.colors.down;
+  const entryColor=style.strokeColor ?? style.color ?? g.colors.muted ?? g.colors.ink;
+  const rule=(level,color,width)=>line({x,y:level},{x:end,y:level},{color,alpha:.82,width});
+  const paths=[];
+  const progress=!g.hitTesting && ((showZones && config.showProgress) || showStats)
+    ? positionProgress(item.vertices,item.tool,g.candles,g.cursor) : null;
+  if (showZones) {
+    const zone=(level,color,fillOpacity)=>rectangle({x,y},{x:end,y:level},{fill:true,fillOpacity,color,stroke:false});
+    const profitFill=config.targetOpacity ?? style.fillOpacity ?? .18;
+    const lossFill=config.stopOpacity ?? style.fillOpacity ?? .18;
+    paths.push(zone(targetY,gain,profitFill),zone(stopY,loss,lossFill));
+    if (config.showProgress && progress) {
+      for (const [value,index,color,opacity] of [[progress.best,progress.bestIndex,gain,profitFill],
+        [progress.worst,progress.worstIndex,loss,lossFill]]) {
+        if (value===entry.value) continue;
+        const level=g.y(value);
+        paths.push(zone(level,color,Math.min(.72,opacity+.14)),
+          line({x,y},{x:g.x(index),y:level},{color,dash:[5,4],width:1.2,endCap:'arrow'}));
+      }
+    }
+    paths.push(rule(targetY,gain,.75),rule(stopY,loss,.75));
+  }
+  paths.push(rule(y,entryColor,style.width ?? positionEntryWidth));
+  if (selected && config.priceLabels && !g.hitTesting && !style.preview) {
+    g.positionPriceLabels?.push({y,value:entry.value,color:g.colors.signal},
+      {y:targetY,value:target.value,color:gain},{y:stopY,value:stop.value,color:loss});
+  }
+  if (!showStats) return paths;
+  if (selected) for (const [handleX,handleY] of [[x,y],[x,targetY],[x,stopY],[end,y]]) {
+    g.positionLabelBoxes?.push({left:handleX-8,right:handleX+8,top:handleY-8,bottom:handleY+8});
+  }
+  const sizing=positionSizing(entry.value,target.value,stop.value,config);
+  const price=value=>g.priceFormat?.format(value) ?? quantityFormat.format(value);
+  const cash=value=>amountFormat.format(value);
+  const currency=value=>value+(config.currency ? ' '+config.currency : '');
+  const signed=value=>pnlFormat.format(value);
+  const percent=distance=>entry.value ? cash(distance/Math.abs(entry.value)*100)+'%' : '';
+  const ticks=distance=>g.tickSize ? amountFormat.format(Math.round(distance/g.tickSize))+' ticks' : '';
+  const detailed=config.labels==='details';
+  const includes=key=>config.stats?.[key]!==false;
+  const join=values=>values.filter(Boolean).join(' · ');
+  const levelDetails=(distance,balance,pnl)=>detailed && join([
+    includes('distance') && price(distance),includes('percent') && percent(distance),includes('ticks') && ticks(distance),
+    includes('amount') && 'Saldo '+currency(cash(balance)),includes('pnl') && currency(signed(pnl))]);
+  const mark=progress?.lastPrice;
+  const pnl=mark==null ? null : (long ? mark-entry.value : entry.value-mark)*sizing.exposure;
+  const status=progress?.outcome==='ambiguous' ? 'TP / SL en la misma vela' : join([
+    progress?.outcome==='target' ? 'TP' : progress?.outcome==='stop' ? 'SL' : 'Abierta',
+    includes('pnl') && 'P&L '+currency(signed(pnl ?? 0))]);
+  const precision=config.quantityPrecision;
+  const qty=precision==='auto' ? quantityFormat.format(sizing.quantity) : sizing.quantity.toFixed(precision);
+  const center=Math.max(x,g.left)+(Math.min(end,g.right)-Math.max(x,g.left))/2;
+  const badge=(level,caption,detail,color,placement)=>({points:[{x:center,y:level}],text:detail ? caption+'\n'+detail : caption,color,
+    positionBadge:true,placement,textColor:config.textColor ?? g.colors.ink,textSize:config.labelSize});
+  paths.push(badge(y,join([(long?'Long':'Short')+'  '+price(entry.value),includes('ratio') && 'R:R '+(sizing.ratio===null ? '—' : cash(sizing.ratio))]),
+      detailed && join([status,includes('quantity') && 'Qty '+qty]),pnl<0 ? loss : gain,'above'),
+    badge(targetY,'TP  '+price(target.value),levelDetails(sizing.reward,sizing.targetAmount,sizing.reward*sizing.exposure),gain,long?'above':'below'),
+    badge(stopY,'SL  '+price(stop.value),levelDetails(sizing.risk,sizing.stopAmount,-sizing.risk*sizing.exposure),loss,long?'below':'above'));
+  return paths;
 }
 
 function measurePaths(tool,a,b,item,g) {
@@ -91,8 +149,9 @@ function dataPaths(tool,item,g) {
   return bars;
 }
 
-export function figurePaths(item, geometry) {
+export function figurePaths(item, geometry, style={}) {
   const g=geometry;
+  if (positionTools.has(item.tool)) return positionPaths(item,g,style);
   const points=item.vertices.map(vertex=>({
     x:g.x(vertex.index+(vertex.xOffset ?? 0)),y:g.y(vertex.value)
   }));
@@ -117,7 +176,7 @@ export function figurePaths(item, geometry) {
   if (has(['circle','ellipse','fib-circle'],tool)) {
     const rx=tool==='ellipse' ? Math.abs(b.x-a.x) : Math.hypot(b.x-a.x,b.y-a.y);
     const ry=tool==='ellipse' ? Math.abs(b.y-a.y) : rx;
-    return tool==='fib-circle' ? fib.slice(1).map(r=>oval(a,rx*r,ry*r)) : [oval(a,rx,ry)];
+    return tool==='fib-circle' ? fib.slice(1).map(r=>oval(a,rx*r,ry*r)) : [{...oval(a,rx,ry),fill:Boolean(style.fillColor)}];
   }
   if (tool==='polygon' || tool==='triangle') return [{points,closed:points.length>2,fill:true}];
   if (has(['brush','highlighter'],tool)) return [{points,width:tool==='highlighter'?16:2,alpha:tool==='highlighter'?.28:1}];
@@ -135,7 +194,6 @@ export function figurePaths(item, geometry) {
     return [{points},...indexes.filter(i=>points[i]).map((i,j)=>annotation(points[i],labels[j]))];
   }
   if (!c) return [{points}];
-  if (has(['long','short'],tool)) return positionPaths(tool,a,b,c,item,g);
   if (has(['arc','curve','double-curve'],tool)) {
     if (tool==='double-curve' && d) return [{points:sample(t=>interpolate(quadratic(a,b,c,t),quadratic(b,c,d,t),t))}];
     if (tool==='arc') {
@@ -193,6 +251,54 @@ function drawText(ctx,path,geometry) {
   for (let i=0;i<values.length;i++) ctx.fillText(values[i],x+(badge?6:0),y+5+i*17,Math.max(1,width-12));
 }
 
+function drawPositionBadge(ctx,path,g) {
+  const [{x,y}]=path.points;
+  if (y<g.top || y>g.bottom) return;
+  const maxWidth=g.right-g.left-8;
+  if (maxWidth<20) return;
+  ctx.font=path.textSize+'px system-ui';
+  const rows=[];
+  for (const line of path.text.split('\n')) {
+    let row='';
+    for (const part of line.split(' · ')) {
+      const joined=row ? row+' · '+part : part;
+      if (row && ctx.measureText(joined).width>maxWidth-14) {
+        rows.push(row);
+        row=part;
+      } else row=joined;
+    }
+    rows.push(row);
+  }
+  const rowHeight=path.textSize+4;
+  const height=rows.length*rowHeight+8;
+  const width=Math.min(maxWidth,Math.max(...rows.map(row=>ctx.measureText(row).width))+14);
+  const left=Math.max(g.left+4,Math.min(x-width/2,g.right-width-4));
+  const above=y-height-5, below=y+5;
+  const desired=path.placement==='above' ? above : below;
+  const boxes=g.positionLabelBoxes ?? [];
+  const occupied=boxes.filter(box=>left<box.right && left+width>box.left);
+  const candidates=[above,below,...occupied.flatMap(box=>[box.top-height-4,box.bottom+4])];
+  const top=candidates.map(candidate=>Math.max(g.top+2,Math.min(candidate,g.bottom-height-2)))
+    .sort((a,b)=>Math.abs(a-desired)-Math.abs(b-desired))
+    .find(candidate=>occupied.every(box=>candidate>=box.bottom+3 || candidate+height<=box.top-3));
+  if (top===undefined || top+height>g.bottom) return;
+  boxes.push({left,right:left+width,top,bottom:top+height});
+  ctx.fillStyle=g.colors.paper;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(left,top,width,height,3);
+  else ctx.rect(left,top,width,height);
+  ctx.fill();
+  ctx.save();
+  ctx.globalAlpha*=.22;
+  ctx.fillStyle=path.color;
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle=path.textColor;
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  rows.forEach((row,i)=>ctx.fillText(row,left+width/2,top+4+(i+.5)*rowHeight,width-14));
+}
+
 export function drawCap(ctx,point,towards,cap) {
   if (cap==='circle') {
     ctx.beginPath();ctx.arc(point.x,point.y,3,0,2*Math.PI);ctx.stroke();
@@ -224,37 +330,47 @@ function drawImage(ctx,path,invalidate) {
 }
 
 export function drawFigure(ctx,item,geometry,style) {
-  const paths=figurePaths(item,geometry);
+  const paths=figurePaths(item,geometry,style);
+  const position=positionTools.has(item.tool);
   for (const path of paths) {
     if (!path.points.length || path.points.some(p=>!Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
-    const alpha=ctx.globalAlpha;
+    const alpha=ctx.globalAlpha*(path.alpha ?? 1);
     ctx.save();
-    ctx.globalAlpha*=path.alpha ?? 1;
+    ctx.globalAlpha=alpha;
     if (path.color) ctx.strokeStyle=ctx.fillStyle=path.color;
+    if (!position && style.strokeColor) ctx.strokeStyle=style.strokeColor;
     if (path.width) ctx.lineWidth=path.width;
+    if (path.dash) ctx.setLineDash(path.dash);
     ctx.beginPath();
     path.points.forEach((p,i)=>i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
     if (path.closed) ctx.closePath();
     if (path.fill) {
-      ctx.globalAlpha=alpha*(style.fillOpacity ?? path.fillOpacity ?? .14);
+      if (!position && style.fillColor) ctx.fillStyle=style.fillColor;
+      ctx.globalAlpha=alpha*(path.stroke===false ? path.fillOpacity : style.fillOpacity ?? path.fillOpacity ?? .14);
       ctx.fill();
       ctx.globalAlpha=alpha;
     }
     if (path.image) drawImage(ctx,path,geometry.invalidate);
-    if (path.points.length>1) {
+    if (path.points.length>1 && path.stroke!==false) {
       ctx.stroke();
+      if (path.endCap) {
+        ctx.setLineDash([]);
+        drawCap(ctx,path.points.at(-1),path.points.at(-2),path.endCap);
+      }
       if (!path.closed && paths.length===1) {
         drawCap(ctx,path.points[0],path.points[1],style.startCap);
         drawCap(ctx,path.points.at(-1),path.points.at(-2),style.endCap);
       }
     }
-    if (path.text) drawText(ctx,path,geometry);
+    if (path.positionBadge) drawPositionBadge(ctx,path,geometry);
+    else if (path.text) drawText(ctx,path,geometry);
     ctx.restore();
   }
 }
 
-export function figureHit(item,point,geometry) {
-  return figurePaths(item,geometry).some(path=>{
+export function figureHit(item,point,geometry,style) {
+  const g=positionTools.has(item.tool) ? {...geometry,hitTesting:true} : geometry;
+  return figurePaths(item,g,style).some(path=>{
     const vertices=path.closed ? [...path.points,path.points[0]] : path.points;
     if (!vertices.length) return false;
     if (vertices.length===1) return Math.hypot(point.x-vertices[0].x,point.y-vertices[0].y)<=24;

@@ -10,7 +10,7 @@ const families = [
     ['modified-fork','Modified Schiff','⋔',3,'Tridente de Schiff modificado']
   ]],
   ['Medición', [
-    ['long','Long Position','↥',3,'Posición larga'],['short','Short Position','↧',3,'Posición corta'],
+    ['long','Long Position','↥',1,'Posición larga'],['short','Short Position','↧',1,'Posición corta'],
     ['measure','Date & Price Range','↕',2,'Rango de fecha y precio'],['price-range','Price Range','↨',2,'Rango de precios'],
     ['date-range','Date Range','↔',2,'Rango de fechas'],['avwap','Anchored VWAP','∿',1,'VWAP anclado'],
     ['volume-fixed','Fixed Volume Profile','▥',2,'Perfil de volumen de rango fijo'],['volume-anchor','Anchored Volume Profile','▤',1,'Perfil de volumen anclado'],
@@ -57,6 +57,10 @@ export const drawingCatalog = families.flatMap(([category, entries]) =>
   entries.map(([id,name,icon,points,alias])=>({id,name,icon,points,alias,category})));
 export const drawingById = new Map(drawingCatalog.map(tool=>[tool.id, tool]));
 export const defaultFavorites = ['segment','info-line','ray','vertical','long','short','volume-fixed','circle','zigzag-path','brush','rect'];
+export const filledDrawingTools = new Set(['rect','rotated','polygon','triangle','parallel','flat-channel','disjoint',
+  'sector','measure','volume-fixed','volume-anchor','bar-pattern','circle','ellipse']);
+export const textDrawingTools = new Set(['label','note','price-note','annotation-table','emoji','icon','sticker',
+  'pin','flag','callout','comment','price-label','signal','marker-up','marker-down']);
 
 export const patternLabels = {
   xabcd:'X A B C D',cypher:'X A B C D',abcd:'A B C D',

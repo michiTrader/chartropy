@@ -1,4 +1,6 @@
 import {timeframeSpec} from '../src/drawings.mjs';
+import {selectionDefaults} from '../src/selection-effects.mjs';
+import {footprintColors} from '../src/footprint-renderer.mjs';
 
 function timeframeFields(container,original,update) {
   const rules=structuredClone(original ?? {});
@@ -28,6 +30,7 @@ function timeframeFields(container,original,update) {
 }
 
 import {colorPicker,hasSamples,strokePicker} from './style-controls.mjs';
+import {settingsWindow} from './settings-window.mjs';
 
 const byId = id => document.getElementById(id);
 export const palettes = {
@@ -36,10 +39,56 @@ export const palettes = {
   Tinta: {bg:'#101318', paper:'#171b21', ink:'#f1f0ed', muted:'#afafac', line:'#30353d', up:'#dec79e', down:'#8390a2', signal:'#b49bd4', selection:'#2f343c', accent:'#decca8', tint:'#303239'}
 };
 
-export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, onStudyChange, openDrawing, drawingSurface, setDrawingSurface, pivotPlacementChanged, syncCursor}) {
+export function chartEditor(chart, {recording, replaceStudy, changePreset, presetValue, compute, canCompute, beginStudyEdit, onStudyChange, openDrawing, drawingSurface, setDrawingSurface, pivotPlacementChanged, syncCursor}) {
   const dialog = byId('editor'), fields = byId('editor-fields');
-  let palette='Grafito';
+  const storageKey='chartropy.appearance.v1';
+  let preferences={};
+  try {preferences=JSON.parse(localStorage.getItem(storageKey)) ?? {};} catch { /* Preferences are optional. */ }
+  let palette=Object.hasOwn(palettes,preferences.palette) ? preferences.palette : 'Porcelana';
+  function savePreferences(patch) {
+    Object.assign(preferences,patch);
+    try {localStorage.setItem(storageKey,JSON.stringify(preferences));} catch { /* The current view still works. */ }
+  }
   let activeId,activeTab='inputs';
+  let baseline;
+  const root=document.documentElement;
+  const appearanceKeys=['cursorColor','priceTag','lastPriceLine','lastPriceSymbol','showGrid','showWicks','bodyWidth'];
+  const settings=settingsWindow(dialog,{accept:commit,discard:restore,acceptOnClose:true});
+  function commit() {
+    if (!baseline) return;
+    if (activeId==='candles') {
+      savePreferences({palette,selection:{...chart.selectionEffects.options}});
+      if (drawingSurface()!==baseline.surface) setDrawingSurface(drawingSurface());
+    }
+    baseline=null;
+  }
+  function restore() {
+    if (!baseline) return;
+    const {state,surface,theme,chartTone,layerStyles,hidden,pivots,revert,requests,selection,cursor,axis,neutral}=baseline;
+    requests.abort();
+    if (activeId==='candles') {
+      palette=baseline.palette;
+      for (const [key,value] of theme) root.style.setProperty(key,value);
+      root.dataset.chartTone=chartTone;
+      setDrawingSurface(surface,false);
+      Object.assign(chart,state);
+      chart.colors.neutralIndicators=neutral;
+      chart.setCursor(cursor);
+      chart.setPriceAxis(axis);
+      chart.setSelectionEffects(selection);
+      chart.refreshTheme();
+      syncCursor();
+    } else {
+      chart.layerStyles=layerStyles;
+      chart.hiddenLayers=hidden;
+      chart.pivotPlacements=pivots;
+      revert();
+      pivotPlacementChanged();
+      onStudyChange?.();
+      chart.schedule();
+    }
+    baseline=null;
+  }
   const tabs=byId('indicator-editor-tabs');
   for (const button of tabs.querySelectorAll('button')) button.onclick=()=>open(activeId,button.dataset.indicatorTab);
   function setChartTone(hex) {
@@ -55,9 +104,12 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     chart.refreshTheme();
   }
   applyPalette(palette);
-  function row(label, input) {
-    const field = document.createElement('label');
-    field.append(document.createTextNode(label), input); fields.append(field);
+  if (preferences.selection) chart.setSelectionEffects(preferences.selection);
+  function row(label, input, container=fields) {
+    const picker=input.tagName==='DETAILS';
+    const field = document.createElement(picker ? 'div' : 'label');
+    if (picker) field.className='style-field';
+    field.append(document.createTextNode(label), input); container.append(field);
   }
   function select(label, options, current, change) {
     if (options.length && hasSamples(options)) return row(label,strokePicker(label,options,current,change));
@@ -66,8 +118,8 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
     input.value = String(current);
     input.onchange = () => change(input.value); row(label, input);
   }
-  function field(label, type, value, change, attrs = {}) {
-    if (type==='color') return row(label,colorPicker(label,value,change));
+  function field(label, type, value, change, attrs = {}, container=fields) {
+    if (type==='color') return row(label,colorPicker(label,value,change),container);
     const input = Object.assign(document.createElement('input'), {type, ...attrs});
     if (type === 'checkbox') input.checked = value;
     else input.value = value;
@@ -75,21 +127,66 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
       if (input.validity.valid && (type !== 'number' || Number.isFinite(input.valueAsNumber)))
         change(type === 'checkbox' ? input.checked : ['range','number'].includes(type) ? input.valueAsNumber : input.value);
     });
-    row(label, input);
+    row(label, input,container);
+  }
+  function selectionFields() {
+    const options=chart.selectionEffects.options;
+    const section=document.createElement('details');
+    section.className='selection-settings';
+    const summary=document.createElement('summary');
+    summary.textContent='Efectos de selección';
+    section.append(summary);
+    function update(patch) {
+      chart.setSelectionEffects(patch);
+    }
+    function toggle(key,label) {field(label,'checkbox',options[key],value=>update({[key]:value}),{'name':key},section);}
+    function number(key,label,min,max,step,scale=1) {
+      field(label,'number',Math.round(options[key]*scale*100)/100,value=>update({[key]:value/scale}),
+        {min,max,step,required:true,name:key},section);
+    }
+    toggle('object','Resplandor de objetos');
+    number('objectDuration','Duración del resplandor (ms)',100,3000,10);
+    number('objectOpacity','Intensidad del resplandor (%)',0,100,1,100);
+    number('objectBlur','Difuminado del resplandor (px)',0,12,.5);
+    field('Color del resplandor','color',options.objectColor ?? chart.colors.signal,value=>update({objectColor:value}),{},section);
+    toggle('time','Banda temporal al seleccionar');
+    number('timeDuration','Duración de la banda (ms)',100,6000,50);
+    number('timeOpacity','Intensidad de la banda (%)',0,100,1,100);
+    field('Color de la banda y el degradado','color',options.timeColor ?? chart.colors.signal,value=>update({timeColor:value}),{},section);
+    toggle('marker','Degradado junto al eje de tiempo');
+    number('markerHeight','Altura del degradado (px)',1,160,1);
+    number('markerOpacity','Intensidad del degradado (%)',0,100,1,100);
+    const reset=document.createElement('button');
+    reset.type='button';reset.textContent='Restablecer efectos';
+    reset.onclick=()=>{update(selectionDefaults);open();fields.querySelector('.selection-settings').open=true;};
+    section.append(reset);
+    fields.append(section);
   }
   function open(id='candles',tab=id===activeId && dialog.open ? activeTab : 'inputs') {
+    const rec=recording();
+    const layer=rec.layers.find(l=>l.id===id);
+    if (layer?.manualTool) {settings.accept();openDrawing(id);return;}
+    if (baseline && (!dialog.open || activeId!==id)) settings.accept();
+    if (!dialog.open) {
+      if (!settings.open()) return;
+      baseline={palette,surface:drawingSurface(),chartTone:root.dataset.chartTone,
+        theme:[...new Set([...Object.keys(palettes).flatMap(name=>Object.keys(palettes[name]).map(key=>'--'+key)),'color-scheme'])]
+          .map(key=>[key,root.style.getPropertyValue(key)]),
+        state:Object.fromEntries(appearanceKeys.map(key=>[key,chart[key]])),neutral:chart.colors.neutralIndicators,
+        cursor:{...chart.cursorOptions,mode:chart.crosshair},axis:{...chart.priceAxis},selection:{...chart.selectionEffects.options},
+        layerStyles:new Map(chart.layerStyles),hidden:new Set(chart.hiddenLayers),pivots:new Map(chart.pivotPlacements),
+        revert:beginStudyEdit(),requests:new AbortController()};
+    }
     activeId=id;
     activeTab=tab;
     fields.replaceChildren();
-    const rec = recording();
-    const layer = rec.layers.find(l => l.id === id);
-    if (layer?.manualTool) {openDrawing(id);return;}
     tabs.hidden=!layer;
     for (const button of tabs.querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.dataset.indicatorTab===tab));
     byId('editor-title').textContent = layer ? layer.groupName ?? layer.name : 'Apariencia del gráfico';
     if (!layer) {
-      select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value); open();});
-      select('Color de barras de dibujo',[['theme','Tema del gráfico'],['light','Siempre claro']],drawingSurface(),setDrawingSurface);
+      select('Paleta', Object.keys(palettes).map(k => [k,k]), palette, value => {applyPalette(value);open();});
+      select('Color de barras de dibujo',[['theme','Tema del gráfico'],['light','Siempre claro']],drawingSurface(),value=>setDrawingSurface(value,false));
+      selectionFields();
       for (const [key, label] of Object.entries({up:'Vela alcista',down:'Vela bajista',paper:'Fondo',line:'Cuadrícula',ink:'Texto'})) {
         field(label, 'color', chart.colors[key], value => {
           document.documentElement.style.setProperty('--'+key,value);
@@ -153,9 +250,10 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
           const button = document.createElement('button'), message=document.createElement('output');
           button.textContent='Recalcular con TradeTropy';
           button.onclick=async () => {
-            if ([...fields.querySelectorAll('input')].some(input=>!input.reportValidity())) return;
+            if ([...fields.querySelectorAll('input:not(.custom-color-form input)')].some(input=>!input.reportValidity())) return;
             button.disabled=true;
-            try { await compute(inputs); if (dialog.open) open(id); }
+            const session=baseline;
+            try { await compute(inputs,session.requests.signal); if (baseline===session) open(id); }
             catch(err) { message.textContent=err.message; }
             finally {button.disabled=false;}
           };
@@ -165,9 +263,10 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
           select(p.key, [p.default,p.other].map(v=>[v,String(v)]),presetValue() ?? p.default, value => {changePreset(Number(value));open(id);});
         }
         if (layer.kind==='footprint') {
-          field('Ticks per level','number',style.levelTicks ?? 1,value=>update({levelTicks:value}),{min:1,max:100,step:1,required:true});
+          field('Ticks per level (0 = auto)','number',style.levelTicks ?? 0,value=>update({levelTicks:value || undefined}),{min:0,max:100,step:1,required:true});
           field('Minimum row volume','number',style.minVolume ?? 0,value=>update({minVolume:value}),{min:0,step:'any',required:true});
           field('Value area (%)','number',style.valueAreaPercent ?? 70,value=>update({valueAreaPercent:value}),{min:1,max:100,step:1,required:true});
+          field('Imbalance ratio (%)','number',style.imbalancePercent ?? 300,value=>update({imbalancePercent:value}),{min:100,max:2000,step:1,required:true});
         }
         if (!fields.children.length) {
           const note=document.createElement('p');note.className='source';
@@ -181,7 +280,8 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
         field('Labels on price scale','checkbox',style.scaleLabel===true,value=>updateGroup({scaleLabel:value}));
         field('Values in status line','checkbox',style.statusLine!==false,value=>updateGroup({statusLine:value}));
         if (layer.study) field('Inputs in status line','checkbox',style.labelInputs===true,value=>updateGroup({labelInputs:value}));
-        field(layer.kind === 'footprint' ? 'Ask color' : 'Color', 'color', style.tint || style.color || (layer.kind === 'footprint' ? chart.colors.up : chart.colors.signal), value => update({tint:value}));
+        field(layer.kind === 'footprint' ? 'Ask color' : 'Color', 'color', layer.kind==='footprint'
+          ? footprintColors(style,chart.colors).ask : style.tint || style.color || chart.colors.signal,value=>update({tint:value}));
         field('Opacidad', 'range',style.opacity,value=>update({opacity:value}),{min:0,max:1,step:.05});
         if (layer.kind==='scatter') field('Tamaño del marcador (px)','number',style.pointSize ?? 6,value=>update({pointSize:value}),{min:2,max:20,step:1,required:true});
         if(layer.pivot) {
@@ -215,6 +315,7 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
           select('Trazo',[['solid','Continuo'],['dashed','Guiones'],['dotted','Puntos']],style.dash ?? 'solid',value=>update({dash:value}));
         }
         if (layer.kind === 'footprint') {
+          const tints=footprintColors(style,chart.colors);
           select('Display',[['bidask','Bid × Ask'],['delta','Delta'],['volume','Total volume']],
             style.footprintMode ?? 'bidask',value=>update({footprintMode:value}));
           select('Footprint layout',[['profile','Volume profile'],['heat','Colored cells'],['numbers','Numbers only']],
@@ -223,16 +324,17 @@ export function chartEditor(chart, {recording, replaceStudy, changePreset, prese
             style.numberFormat ?? 'compact',value=>update({numberFormat:value}));
           field('Gap between columns (px)','number',style.numberGap ?? 16,value=>update({numberGap:value}),{min:0,max:80,step:1,required:true});
           field('Text color','color',style.numberColor || chart.colors.ink,value=>update({numberColor:value}));
-          field('Bid color','color',style.bidColor || chart.colors.down,value=>update({bidColor:value}));
-          field('POC color','color',style.pocColor || chart.colors.signal,value=>update({pocColor:value}));
-          field('Value area color','color',style.valueAreaColor || chart.colors.muted,value=>update({valueAreaColor:value}));
+          field('Bid color','color',tints.bid,value=>update({bidColor:value}));
+          field('POC color','color',tints.poc,value=>update({pocColor:value}));
+          field('Value area color','color',tints.valueArea,value=>update({valueAreaColor:value}));
           field('Level text size','number',style.levelFont ?? 11,value=>update({levelFont:value}),{min:8,max:16,step:1,required:true});
-          for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['numbers','Volumen por nivel'],['columnTotals','Delta y total por vela']])
+          for (const [key,label] of [['poc','Resaltar POC'],['valueArea','Área de valor'],['imbalances','Desequilibrios diagonales'],['numbers','Volumen por nivel'],['columnTotals','Totales Bid/Ask, delta y volumen']])
             field(label,'checkbox',style[key] !== false,value=>update({[key]:value}));
         }
       }
     }
-    if (!dialog.open) dialog.showModal();
   }
+  open.setPalette=applyPalette;
+  open.cancel=settings.cancel;
   return open;
 }

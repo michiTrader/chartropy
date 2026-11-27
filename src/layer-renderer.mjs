@@ -1,7 +1,5 @@
-import {footprintRows} from './footprint.mjs';
+import {drawFootprint} from './footprint-renderer.mjs';
 import {drawCap,drawFigure} from './figure-renderer.mjs';
-
-const volumeFormat = new Intl.NumberFormat('es-CO', {maximumFractionDigits: 1});
 
 export function layerBounds(layers) {
   let low = Infinity;
@@ -39,74 +37,6 @@ export function segmentPixels(item, {x,y,cursor,left,right}) {
   if (start>finish) return null;
   const slope=ax===bx ? 0 : (by-ay)/(bx-ax);
   return [start,ay+(start-ax)*slope,finish,ay+(finish-ax)*slope];
-}
-
-function drawFootprint(ctx, item, layer, {y,cell,top,bottom,colors}, cx) {
-  const {levels,step,poc,val,vah,total}=footprintRows(item,layer);
-  if (!levels.length || cell<3) return;
-  const mode=layer.footprintMode ?? 'bidask';
-  const profile=layer.footprintLayout ?? 'profile';
-  const opacity=layer.opacity ?? 1;
-  const size=layer.levelFont ?? 11;
-  const bidColor=layer.bidColor || colors.down;
-  const askColor=layer.tint || colors.up;
-  const gutter=Math.min(cell*.33,layer.numberGap ?? 16);
-  const half=(cell-gutter-4)/2;
-  const amount=({bid,ask})=>mode==='delta' ? ask-bid : ask+bid;
-  const peak=levels.reduce((n,row)=>Math.max(n,mode==='bidask'?Math.max(row.bid,row.ask):Math.abs(amount(row))),1);
-  const print=volume=>layer.numberFormat==='full' ? Number(volume.toFixed(2)).toLocaleString() : volumeFormat.format(volume);
-  const left=cx-cell/2+2,right=cx+cell/2-2;
-  ctx.font='500 '+size+'px system-ui';
-  const single=mode!=='bidask';
-  for (const row of levels) {
-    const center=y(row.price), rowTop=y(row.price+step/2), rowBottom=y(row.price-step/2);
-    if (rowBottom<top || rowTop>bottom) continue;
-    const height=Math.max(1,rowBottom-rowTop-1);
-    const isPOC=row.price===poc && layer.poc!==false;
-    const columns=single ? [[0,amount(row),amount(row)<0?bidColor:askColor]]
-      : [[-1,row.bid,bidColor],[1,row.ask,askColor]];
-    for (const [side,volume,tint] of columns) {
-      const capacity=Math.max(1,single ? right-left : half);
-      const anchor=side<0 ? cx-gutter/2 : side>0 ? cx+gutter/2 : left;
-      const ratio=Math.abs(volume)/peak;
-      const band=profile==='profile' ? capacity*ratio : capacity;
-      if (profile!=='numbers' && band>0) {
-        ctx.globalAlpha=opacity*(profile==='profile'?.25+.68*Math.sqrt(ratio):.10+.72*ratio);
-        ctx.fillStyle=tint;
-        ctx.fillRect(side<0?anchor-band:anchor,rowTop,band,height);
-      }
-      if (layer.numbers===false || height<size+1 || capacity<28) continue;
-      ctx.globalAlpha=opacity;
-      ctx.fillStyle=layer.numberColor || colors.ink;
-      ctx.textAlign=side<0?'right':side>0?'left':'center';
-      ctx.fillText(print(volume),side===0 ? cx : anchor+side*3,center,capacity-4);
-    }
-    if (isPOC) {
-      ctx.globalAlpha=opacity;
-      ctx.lineWidth=1.3;
-      ctx.strokeStyle=layer.pocColor || colors.signal;
-      ctx.strokeRect(left,rowTop,right-left,height);
-    }
-  }
-  ctx.globalAlpha=opacity;
-  if (layer.valueArea!==false) {
-    ctx.strokeStyle=layer.valueAreaColor || colors.muted;
-    ctx.lineWidth=1;
-    ctx.setLineDash([3,3]);
-    for (const price of [vah,val]) if (Number.isFinite(price)) {
-      ctx.beginPath();ctx.moveTo(left,y(price));ctx.lineTo(right,y(price));ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
-  const summary=y(levels[0].price-step/2)+size;
-  if (layer.columnTotals!==false && cell>=96 && summary<bottom-size && summary>top) {
-    const delta=item.levels.reduce((sum,row)=>sum+row.ask-row.bid,0);
-    ctx.textAlign='center';
-    ctx.fillStyle=colors.paper;
-    ctx.fillRect(left,summary-7,right-left,size+5);
-    ctx.fillStyle=delta<0?bidColor:askColor;
-    ctx.fillText('Δ '+print(delta)+'  ·  Σ '+print(total),cx,summary,right-left-4);
-  }
 }
 
 export function drawLayer(ctx, layer, geometry) {
@@ -160,6 +90,7 @@ export function drawLayer(ctx, layer, geometry) {
   } else {
     for (const item of items) {
       ctx.fillStyle = ctx.strokeStyle = layer.tint ?? themeColor(item.color) ?? color;
+      if (layer.strokeColor) ctx.strokeStyle=layer.strokeColor;
       ctx.globalAlpha = opacity * (item.alpha ?? 1);
       const cx = x(item.index + (item.xOffset ?? 0));
       const cy = y(item.value);
@@ -210,6 +141,14 @@ export function drawLayer(ctx, layer, geometry) {
           const upper = Math.max(top,Math.min(cy,other)), lower=Math.min(bottom,Math.max(cy,other));
           if (lower < upper) break;
           const w=Math.max(.5,right-left), h=Math.max(1,lower-upper);
+          if (layer.manualTool==='rect') {
+            ctx.globalAlpha*=layer.fillOpacity ?? 1;
+            ctx.fillStyle=layer.fillColor ?? ctx.fillStyle;
+            ctx.fillRect(left,upper,w,h);
+            ctx.globalAlpha=opacity*(item.alpha ?? 1);
+            ctx.strokeRect(left,Math.min(cy,other),w,Math.max(1,Math.abs(cy-other)));
+            break;
+          }
           ctx.fillRect(left,upper,w,h);
           if (item.outline && item.outlineAlpha > 0) {
             ctx.globalAlpha=opacity*item.outlineAlpha;ctx.strokeStyle=layer.tint ?? item.outline;
@@ -218,12 +157,13 @@ export function drawLayer(ctx, layer, geometry) {
           break;
         }
         case 'label': {
+          if (geometry.visibleLabels && !geometry.visibleLabels.has(item)) break;
           ctx.font = '12px system-ui'; ctx.textAlign = item.align || 'left';
           const tx=cx+(item.xOffsetPx ?? 3), ty=(item.verticalAnchor==='bottom' ? bottom-8 : cy)-(item.yOffsetPx ?? 0);
           const w=ctx.measureText(item.text).width;
           const l=tx-(ctx.textAlign==='center'?w/2:ctx.textAlign==='right'?w:0);
           if (labelBoxes?.some(b=>l<b.right+3 && l+w>b.left-3 && Math.abs(ty-b.y)<13)) break;
-          labelBoxes?.push({left:l,right:l+w,y:ty});
+          labelBoxes?.push({left:l,right:l+w,y:ty,layer:layer.id,item});
           ctx.fillText(item.text,tx,ty);
           break;
         }
