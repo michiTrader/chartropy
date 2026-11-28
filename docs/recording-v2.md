@@ -30,7 +30,7 @@ La V2 conserva `symbol`, `timeframe`, `priceDigits`, `events` e `indicatorReadou
 | `segment`, `rect`, `heatmap`, `arrowline` | `value`, `to`, `toValue`. Los campos opcionales `xOffset` y `endOffset` desplazan el extremo en fracciones de una barra. Una celda L2 puede incluir `volume` y `side`. |
 | `figure` | `tool`, `vertices`, `to`, `value` y `toValue`. Cada vértice indica `time`, `value` y un `xOffset` opcional. `text` puede guardar el contenido de una anotación. |
 | `vertical` | `value` ancla el punto de edición. La línea recorre su panel a la hora indicada. |
-| `label` | `value`, `text`, `verticalAnchor` opcional con valor `bottom` |
+| `label` | `value`, `text`, `verticalAnchor` opcional con valor `bottom`. Con `backgroundColor` hexadecimal se dibuja una etiqueta redondeada. En ese caso `verticalAnchor` también admite `barHigh` y `barLow`, y `yOffsetPx` indica la separación desde la mecha. |
 | `footprint` | `tickSize`, `levels` con `price`, `bid`, `ask`. Puede incluir `poc`, `vah`, `val`. |
 | `table` | `rows` como lista de filas de texto. |
 | `button` | `text` y `action`. El consumidor decide cómo manejar la acción. |

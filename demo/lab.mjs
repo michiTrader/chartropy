@@ -102,6 +102,7 @@ new MutationObserver(()=>{if (chart.editHandles?.position) chart.schedule();})
   .observe(drawingToolbar,{attributes:true,attributeFilter:['style','data-placement']});
 
 const toolsRail = drawingTools(chart, {
+  anchoredPencil: document.body.hasAttribute('data-curvatica-chart'),
   cancel:()=>setDrawing(false),
   openFavorites:()=>library.openCatalog('Favoritos'),
   choose(tool) {
@@ -310,6 +311,7 @@ function setDrawing(active, message = '') {
   chart.previewAnchor = chart.previewStart = chart.lastDrawTap = null;
   if (active) chart.lastTap=null;
   chart.freeStroke=active && ['brush','highlighter'].includes(element('drawing-tool').value);
+  chart.finishDrawingOnDoubleTap=active && pathTool();
   chart.projectDrawing=false;
   chart.drawingPreview = active ? (anchor,start,stroke) => {
     const tool=element('drawing-tool').value;
@@ -333,15 +335,17 @@ function refreshStudies(base) {
   } else showDrawings();
 }
 
-function showDrawings() {
+function showDrawings({persist = true, refresh = true} = {}) {
   const {base, cursor, zones} = state;
   state.recording = zones.length ? readRecording({...base,version:2,panels:base.panels.slice(1),layers:[...base.layers,...zones]}) : base;
   chart.setRecording(state.recording, cursor + 1, {preserveView: true});
   for (const drawing of zones) chart.setLayerVisible(drawing.id,drawing.visible!==false);
   syncDrawingHistory();
-  library.save();
-  library.context();
-  renderToggles();
+  if (persist) library.save();
+  if (refresh) {
+    library.context();
+    renderToggles();
+  }
   selectBar(state.selected);
 }
 
@@ -721,7 +725,7 @@ function syncPivotWarning() {
   element('pivot-warning').hidden = ![...chart.pivotPlacements.values()].includes('origin');
 }
 
-function load(recording, source) {
+function load(recording, source, {drawingKey} = {}) {
   openEditor.cancel();
   library.cancelEditor();
   element('launch').hidden = true;
@@ -742,7 +746,7 @@ function load(recording, source) {
   key.hidden = !key.textContent;
   state.hasFootprints=recording.layers.some(layer=>layer.kind==='footprint' && layer.items.length);
   state.hasVolume=recording.candles.some(bar=>Number.isFinite(bar.volume) && bar.volume>0);
-  state.drawingKey=[recording.symbol,recording.timeframe,recording.times[0],recording.times.at(-1)].join('|');
+  state.drawingKey=drawingKey ?? [recording.symbol,recording.timeframe,recording.times[0],recording.times.at(-1)].join('|');
   state.zones=library.restore().filter(layer=>!recording.layers.some(base=>base.id===layer.id));
   state.drawingId = 'manual-zone';
   while (recording.layers.some(layer => layer.id === state.drawingId)) state.drawingId += '-local';

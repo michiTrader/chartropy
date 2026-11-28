@@ -3,10 +3,37 @@ import test from 'node:test';
 import {higherCandles, visibleLayers, widgetAt} from '../src/layers.mjs';
 import {connectLive, LiveRecording} from '../src/live.mjs';
 import {readRecording} from '../src/recording.mjs';
+import {drawLayer} from '../src/layer-renderer.mjs';
 
 const time = [60_000, 120_000, 180_000, 240_000, 300_000, 660_000];
 const candles = time.map((time, index) => ({time, open: 100, high: 100 + index, low: 99, close: 100 + index}));
 const base = {version: 2, symbol: 'Ejemplo', timeframe: 'M1', priceDigits: 2, events: []};
+
+test('centra las etiquetas de ejecución y separa su fondo de las mechas visibles', () => {
+  const textDraws = [];
+  const context = {
+    save() {}, restore() {}, setLineDash() {}, beginPath() {}, roundRect() {}, fill() {},
+    measureText() {
+      return {width: 6, actualBoundingBoxLeft: 3, actualBoundingBoxRight: 2,
+        actualBoundingBoxAscent: 4, actualBoundingBoxDescent: 2};
+    },
+    fillText(...args) { textDraws.push(args); }
+  };
+  const labelBoxes = [];
+  const geometry = {
+    x: index => 20 + index * 6, y: price => 100 - price,
+    cell: 6, first: 0, last: 2, cursor: 1, left: 0, right: 100, top: 0, bottom: 100, colors: {}, labelBoxes,
+    candles: [{low: 30, high: 42}, {low: 35, high: 45}, {low: 10, high: 100}]
+  };
+  const labels = [
+    {index: 1, value: 40, text: 'S', backgroundColor: '#c13449', verticalAnchor: 'barHigh'},
+    {index: 1, value: 40, text: 'B', backgroundColor: '#155bc5', verticalAnchor: 'barLow'}
+  ];
+  drawLayer(context, {id: 'orders', kind: 'label', opacity: 1, items: labels}, geometry);
+  assert.equal(labelBoxes[0].bottom, 50);
+  assert.equal(labelBoxes[1].top, 75);
+  assert.deepEqual(textDraws, [['S', 26.5, 43.5], ['B', 26.5, 83.5]]);
+});
 
 test('examina y retrocede capas sin revelar puntos, objetos ni controles futuros', () => {
   const recording = readRecording({...base, timeline: time, panels: [{id: 'bottom', name: 'Riesgo'}], layers: [

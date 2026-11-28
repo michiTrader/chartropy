@@ -39,6 +39,48 @@ export function segmentPixels(item, {x,y,cursor,left,right}) {
   return [start,ay+(start-ax)*slope,finish,ay+(finish-ax)*slope];
 }
 
+function drawBadgeLabel(ctx, item, geometry, layerId, cx, cy) {
+  const {candles, first, last, cursor, x, y, cell, top, bottom, left, right, labelBoxes} = geometry;
+  ctx.font = '600 10px system-ui';
+  ctx.textAlign = 'center';
+  const text = ctx.measureText(item.text);
+  const width = Math.max(15, Math.ceil(text.width) + 8);
+  const height = 15;
+  if (right - left < width) return;
+  const center = Math.max(left + width / 2, Math.min(right - width / 2, cx + (item.xOffsetPx ?? 0)));
+  const x1 = center - width / 2;
+  const x2 = center + width / 2;
+  let centerY = (item.verticalAnchor === 'bottom' ? bottom - height / 2 - 2 : cy) - (item.yOffsetPx ?? 0);
+  if (candles?.[item.index] && (item.verticalAnchor === 'barHigh' || item.verticalAnchor === 'barLow')) {
+    let high = candles[item.index].high, low = candles[item.index].low;
+    if (cell > 0 && Number.isFinite(first) && Number.isFinite(last)) {
+      const reach = Math.ceil((width + Math.abs(center - cx)) / cell);
+      for (let index = Math.max(first, item.index - reach); index <= Math.min(last, cursor, item.index + reach); index++) {
+        if (!candles[index] || Math.abs(x(index) - center) > width / 2 + cell * .35) continue;
+        high = Math.max(high, candles[index].high);
+        low = Math.min(low, candles[index].low);
+      }
+    }
+    const gap = Math.max(0, item.yOffsetPx ?? 5) + height / 2;
+    centerY = item.verticalAnchor === 'barHigh' ? y(high) - gap : y(low) + gap;
+  }
+  const y1 = centerY - height / 2;
+  const y2 = centerY + height / 2;
+  if (y1 < top || y2 > bottom ||
+      labelBoxes?.some(box => x1 < box.right + 3 && x2 > box.left - 3 &&
+        y1 < (box.bottom ?? box.y + 6) + 2 && y2 > (box.top ?? box.y - 7) - 2)) return;
+  labelBoxes?.push({left:x1, right:x2, top:y1, bottom:y2, y:centerY, layer:layerId, item});
+  const ink = ctx.fillStyle;
+  ctx.fillStyle = item.backgroundColor;
+  ctx.beginPath();
+  ctx.roundRect(x1, y1, width, height, 4);
+  ctx.fill();
+  ctx.fillStyle = ink;
+  const textX = center + (text.actualBoundingBoxLeft - text.actualBoundingBoxRight) / 2;
+  const baseline = centerY + (text.actualBoundingBoxAscent - text.actualBoundingBoxDescent) / 2;
+  ctx.fillText(item.text, textX, baseline);
+}
+
 export function drawLayer(ctx, layer, geometry) {
   const {x, y, cell, cursor, colors, top, bottom, left, right, labelBoxes}=geometry;
   const {items, kind, opacity, baseline} = layer;
@@ -158,6 +200,10 @@ export function drawLayer(ctx, layer, geometry) {
         }
         case 'label': {
           if (geometry.visibleLabels && !geometry.visibleLabels.has(item)) break;
+          if (item.backgroundColor) {
+            drawBadgeLabel(ctx, item, geometry, layer.id, cx, cy);
+            break;
+          }
           ctx.font = '12px system-ui'; ctx.textAlign = item.align || 'left';
           const tx=cx+(item.xOffsetPx ?? 3), ty=(item.verticalAnchor==='bottom' ? bottom-8 : cy)-(item.yOffsetPx ?? 0);
           const w=ctx.measureText(item.text).width;

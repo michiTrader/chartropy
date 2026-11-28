@@ -3,7 +3,7 @@ import {drawingById} from '../src/drawings.mjs';
 
 const id = name => document.getElementById(name);
 
-export function drawingTools(chart, {choose, cancel, openFavorites}) {
+export function drawingTools(chart, {choose, cancel, openFavorites, anchoredPencil = false}) {
   function selectTool(tool) {off();choose(tool);}
   const rail = id('tools-rail');
   const strip=document.createElement('div');
@@ -233,8 +233,9 @@ export function drawingTools(chart, {choose, cancel, openFavorites}) {
   ruler.type='button';ruler.textContent='↕';ruler.title='Medir';ruler.setAttribute('aria-label','Medir');
   ruler.onclick=()=>selectTool('measure');
   group.append(ruler);
-  section('Pizarra');
-  const pencil=add('✎','Pizarra libre','p',button=>{
+  section(anchoredPencil ? 'Dibujo libre' : 'Pizarra');
+  const pencil=add('✎',anchoredPencil ? 'Pincel anclado' : 'Pizarra libre','p',button=>{
+    if (anchoredPencil) {selectTool('brush');return;}
     const activate=board.dataset.active!=='true';
     cancel();
     board.dataset.active=String(activate);

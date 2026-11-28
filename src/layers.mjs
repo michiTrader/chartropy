@@ -65,7 +65,9 @@ function indexLayers(layers, ids, indices) {
             !item.levels.every(level => level && isPrice(level.price) && isPrice(level.bid) && level.bid >= 0 &&
               isPrice(level.ask) && level.ask >= 0)) throw new Error(`Footprint inválido en ${id}.`);
       } else if (!isPrice(item.value) || ((spans.has(kind) || kind==='band') && !isPrice(item.toValue)) ||
-          (kind === 'label' && !isText(item.text))) throw new Error(`Valor inválido en ${id}.`);
+          (kind === 'label' && (!isText(item.text) || (item.backgroundColor !== undefined && !color(item.backgroundColor))))) {
+        throw new Error(`Valor inválido en ${id}.`);
+      }
       if (kind==='figure') {
         if (!isText(item.tool) || !Array.isArray(item.vertices) || item.vertices.length<1 || item.vertices.length>600 ||
             item.vertices.some(vertex=>!vertex || !indices.has(vertex.time) || indices.get(vertex.time)>known ||
